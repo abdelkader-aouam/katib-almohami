@@ -1,3 +1,10 @@
 {
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index.js" }]
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "destination": "/api/index.js",
+      "source": "/api/(.*)"
+    }
+  ]
 }

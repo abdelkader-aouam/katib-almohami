@@ -2,7 +2,23 @@
   "name": "dalil-almohami",
   "version": "2.0.0",
   "private": true,
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.js", "dev": "node server.js" },
-  "dependencies": { "@neondatabase/serverless": "^1.0.0" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "@tanstack/react-query": "^5.90.0",
+    "@neondatabase/serverless": "^1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.1.0",
+    "@tailwindcss/cli": "^4.1.0"
+  }
 }
