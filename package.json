@@ -1,7 +1,8 @@
 {
-  "name": "katib-almohami",
-  "version": "1.0.0",
+  "name": "dalil-almohami",
+  "version": "2.0.0",
   "private": true,
-  "engines": { "node": ">=22.5" },
-  "scripts": { "start": "node server.js" }
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.js", "dev": "node server.js" },
+  "dependencies": { "@neondatabase/serverless": "^1.0.0" }
 }
