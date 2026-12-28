@@ -105,6 +105,27 @@ const STATUS_LABEL: Record<CaseRow["status"], string> = {
   judged: "محكومة",
   closed: "مسدودة",
 };
+/* ---------- mahakim.ma + رابط الكليان ---------- */
+const MAHAKIM_URL = "https://www.mahakim.ma/#/suivi/dossier-suivi";
+function fullCaseNumber(c: CaseRow): string {
+  return c.caseSeq && c.caseCode && c.caseYear
+    ? `${c.caseSeq}/${c.caseCode}/${c.caseYear}`
+    : c.caseNumber;
+}
+function latestUpdate(c: CaseRow) {
+  return [...(c.updates ?? [])].sort((a, b) => b.createdAt - a.createdAt)[0];
+}
+async function openMahakim(c: CaseRow) {
+  const num = fullCaseNumber(c);
+  try {
+    if (num) await navigator.clipboard.writeText(num);
+  } catch { /* الحافظة تقدر تترفض، الرقم باين في الملف */ }
+  window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
+}
+function clientShareUrl(c: CaseRow): string {
+  return `${window.location.origin}/c/${c.shareToken}`;
+}
+
 const DOC_LABEL: Record<Doc["status"], string> = {
   missing: "ناقصة",
   received: "عندنا",
@@ -674,7 +695,9 @@ function CaseForm({
   const [newClientLast, setNewClientLast] = useState("");
   const [newClientPhone, setNewClientPhone] = useState("");
   const [subject, setSubject] = useState(caseRow?.subject ?? "");
-  const [caseNumber, setCaseNumber] = useState(caseRow?.caseNumber ?? "");
+  const [caseSeq, setCaseSeq] = useState(caseRow?.caseSeq ?? "");
+  const [caseCode, setCaseCode] = useState(caseRow?.caseCode ?? "");
+  const [caseYear, setCaseYear] = useState(caseRow?.caseYear ?? "");
   const [court, setCourt] = useState(caseRow?.court ?? "");
   const [opponent, setOpponent] = useState(caseRow?.opponent ?? "");
   const [caseType, setCaseType] = useState(caseRow?.caseType ?? "مدني");
@@ -705,7 +728,13 @@ function CaseForm({
         id: caseRow?.id ?? null,
         clientId,
         subject: subject.trim(),
-        caseNumber,
+        caseNumber:
+          caseSeq.trim() && caseCode.trim() && caseYear.trim()
+            ? `${caseSeq.trim()}/${caseCode.trim()}/${caseYear.trim()}`
+            : (caseRow?.caseNumber ?? ""),
+        caseSeq: caseSeq.trim(),
+        caseCode: caseCode.trim(),
+        caseYear: caseYear.trim(),
         court,
         opponent,
         caseType,
@@ -791,14 +820,21 @@ function CaseForm({
       <Field label="المحكمة (الابتدائية، الاستئنافية، التجارية… كل وحدة في بلاصتها)">
         <CourtPicker ariaLabel="المحكمة" value={court} onChange={setCourt} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="رقم الملف">
-          <input {...FIELDS.saveCase.caseNumber} aria-label="رقم الملف" className={inputCls} value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} />
-        </Field>
-        <Field label="الخصم">
-          <input {...FIELDS.saveCase.opponent} aria-label="الخصم" className={inputCls} value={opponent} onChange={(e) => setOpponent(e.target.value)} />
-        </Field>
-      </div>
+      <Field label="رقم الملف الكامل في محاكم (الرقم / الرمز / السنة)">
+        <div className="grid grid-cols-3 gap-2" dir="ltr">
+          <input aria-label="الرقم الترتيبي ديال الملف" className={`${inputCls} text-center`} inputMode="numeric" placeholder="الرقم" value={caseSeq} onChange={(e) => setCaseSeq(e.target.value.replace(/\D/g, ""))} />
+          <input aria-label="رمز الملف" className={`${inputCls} text-center`} inputMode="numeric" placeholder="الرمز" value={caseCode} onChange={(e) => setCaseCode(e.target.value.replace(/\D/g, ""))} />
+          <input aria-label="سنة الملف" className={`${inputCls} text-center`} inputMode="numeric" maxLength={4} placeholder="السنة" value={caseYear} onChange={(e) => setCaseYear(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+        </div>
+        {caseSeq && caseCode && caseYear && (
+          <p className="mt-1 text-base font-semibold text-[var(--dim)]" dir="ltr">
+            {caseSeq}/{caseCode}/{caseYear}
+          </p>
+        )}
+      </Field>
+      <Field label="الخصم">
+        <input {...FIELDS.saveCase.opponent} aria-label="الخصم" className={inputCls} value={opponent} onChange={(e) => setOpponent(e.target.value)} />
+      </Field>
       {!caseRow && (
         <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[var(--brass-bg)] p-4">
           <Field label="أول جلسة (اختياري)">
@@ -1156,6 +1192,10 @@ function TodayView({ vp }: { vp: VP }) {
   const todaySessions = vp.data.sessions.filter((s) => s.date === vp.today);
   const todayTasks = vp.data.tasks.filter((t) => t.date === vp.today);
   const missingDocs = vp.data.documents.filter((d) => d.status === "missing");
+  const upcomingUpdates = vp.data.cases
+    .map((c) => ({ c, u: latestUpdate(c) }))
+    .filter((x) => x.u?.nextSessionDate && x.u.nextSessionDate >= vp.today && x.u.nextSessionDate <= addDaysKey(vp.today, 7))
+    .sort((a, b) => (a.u!.nextSessionDate).localeCompare(b.u!.nextSessionDate));
   const emptyAll = vp.data.cases.length === 0 && vp.data.tasks.length === 0;
 
   return (
@@ -1276,6 +1316,30 @@ function TodayView({ vp }: { vp: VP }) {
 
           <SectionTitle>بعد غدا · {fmtDayShort.format(parseKey(addDaysKey(vp.today, 2)))}</SectionTitle>
           <AgendaDay vp={vp} date={addDaysKey(vp.today, 2)} emptyText="بعد غدا ما كاين والو مرتب حتى دابا." />
+
+          {upcomingUpdates.length > 0 && (
+            <>
+              <SectionTitle>جلسات جاية من جديد الملفات</SectionTitle>
+              <div className="flex flex-col gap-3">
+                {upcomingUpdates.map(({ c, u }) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => vp.openCase(c.id)}
+                    className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-start"
+                  >
+                    <span className="block text-lg font-bold text-[var(--text)]">
+                      {clientById.get(c.clientId)?.name ?? ""} · {c.subject}
+                    </span>
+                    <span className="block text-base text-[var(--dim)]">
+                      الجلسة الجاية: {dayLabel(u!.nextSessionDate, vp.today)} · {fmtDayShort.format(parseKey(u!.nextSessionDate))}
+                      {u!.action ? ` — آخر إجراء: ${u!.action}` : ""}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           {missingDocs.length > 0 && (
             <>
@@ -1551,6 +1615,9 @@ function CaseCard({ vp, caseRow }: { vp: VP; caseRow: CaseRow }) {
           caseRow.status === "open" && <Badge tone="dim">ما كاينة حتى جلسة مرتبة</Badge>
         )}
         {missing > 0 && <Badge tone="danger">{missing} وثائق ناقصة</Badge>}
+        {latestUpdate(caseRow) && (
+          <Badge tone="dim">آخر إجراء: {latestUpdate(caseRow)!.action}</Badge>
+        )}
       </span>
     </button>
   );
@@ -1828,6 +1895,143 @@ function TasksView({ vp }: { vp: VP }) {
   );
 }
 
+
+/* ---------- جديد الملف + رابط الكليان ---------- */
+function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow; client?: Client }) {
+  const invalidate = useInvalidate();
+  const [action, setAction] = useState("");
+  const [nextDate, setNextDate] = useState("");
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState("");
+  const updates = [...(caseRow.updates ?? [])].sort((a, b) => b.createdAt - a.createdAt);
+  const latest = updates[0];
+
+  const add = useMutation({
+    mutationFn: () =>
+      api.addCaseUpdate({ token: vp.token, caseId: caseRow.id, action: action.trim(), nextSessionDate: nextDate, note: note.trim() }),
+    onSuccess: () => { invalidate(); setAction(""); setNextDate(""); setNote(""); setErr(""); },
+    onError: (e) => setErr(e.message),
+  });
+  const share = useMutation({
+    mutationFn: (mode: "create" | "revoke") => api.setCaseShare({ token: vp.token, caseId: caseRow.id, mode }),
+    onSuccess: () => { invalidate(); setCopied(""); },
+    onError: (e) => setErr(e.message),
+  });
+
+  const copyText = async (text: string, label: string) => {
+    try { await navigator.clipboard.writeText(text); setCopied(label); }
+    catch { setCopied(""); setErr("ما قدرناش ننسخو، نسخ بيدك: " + text); }
+  };
+  const waText = caseRow.shareToken
+    ? `السلام ${client?.name ?? ""}، هادا رابط خاص بملفك «${caseRow.subject}»${fullCaseNumber(caseRow) ? ` رقم ${fullCaseNumber(caseRow)}` : ""} باش تشوف فين وصل في أي وقت: ${clientShareUrl(caseRow)}${latest ? `\nآخر جديد: ${latest.action}${latest.nextSessionDate ? `\nالجلسة الجاية: ${latest.nextSessionDate}` : ""}` : ""}`
+    : "";
+
+  return (
+    <>
+      <SectionTitle>جديد الملف</SectionTitle>
+      <div className="flex flex-col gap-3">
+        <button type="button" className={primaryBtn} onClick={() => void openMahakim(caseRow)}>
+          <Icon d={I.scale} /> شوف في محاكم
+          {fullCaseNumber(caseRow) ? <span dir="ltr">({fullCaseNumber(caseRow)})</span> : null}
+        </button>
+        <p className="-mt-1 text-base text-[var(--dim)]">
+          الرقم الكامل كيتنسخ بوحدو: لصقو في خانات تتبع الملفات في mahakim.ma، واختار المحكمة.
+        </p>
+        {vp.arrange && (
+          <form
+            className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              if (!action.trim()) return setErr("كتب آخر إجراء وصل ليه الملف");
+              add.mutate();
+            }}
+          >
+            <Field label="آخر إجراء *">
+              <input aria-label="آخر إجراء" className={inputCls} value={action} onChange={(e) => setAction(e.target.value)} placeholder="مثال: تأجلت لاستكمال الوثائق" />
+            </Field>
+            <Field label="تاريخ الجلسة الجاية">
+              <input aria-label="تاريخ الجلسة الجاية" type="date" className={inputCls} value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
+            </Field>
+            <Field label="ملاحظة للكليان (اختياري)">
+              <textarea aria-label="ملاحظة للكليان" className={inputCls} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: جيب معاك بطاقة التعريف" />
+            </Field>
+            <FormError msg={err} />
+            <button type="submit" className={primaryBtn} disabled={add.isPending}>زيد الجديد</button>
+          </form>
+        )}
+        {updates.length === 0 ? (
+          <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
+            مازال ما تسجل حتى جديد لهاد الملف.
+          </p>
+        ) : (
+          updates.map((u) => (
+            <div key={u.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <p className="text-lg font-bold text-[var(--text)]">{u.action}</p>
+              <p className="mt-1 text-base text-[var(--dim)]">
+                تسجل نهار {new Intl.DateTimeFormat("ar-MA-u-nu-latn", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date(u.createdAt))}
+                {u.nextSessionDate ? ` · الجلسة الجاية: ${dayLabel(u.nextSessionDate, vp.today)} ${fmtDayShort.format(parseKey(u.nextSessionDate))}` : ""}
+              </p>
+              {u.note && <p className="mt-1 text-lg text-[var(--text)]">{u.note}</p>}
+              {vp.arrange && (
+                <button
+                  type="button"
+                  className="mt-2 flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+                  onClick={() => vp.confirmDelete("تحيد هاد الجديد؟", () => api.deleteCaseUpdate({ token: vp.token, caseId: caseRow.id, id: u.id }))}
+                >
+                  <Icon d={I.trash} size={18} /> حيد
+                </button>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      <SectionTitle>رابط الكليان</SectionTitle>
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <p className="text-base text-[var(--dim)]">
+          رابط خاص بهاد الملف بوحدو: الكليان يشوف آخر جديد والجلسة الجاية والوثائق الناقصة، بلا حساب
+          وبلا ما يشوف حتى ملف آخر.
+        </p>
+        {caseRow.shareToken ? (
+          <>
+            <p className="mt-3 break-all rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-base font-semibold text-[var(--text)]" dir="ltr">
+              {clientShareUrl(caseRow)}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className={`${ghostBtn} flex-1`} onClick={() => void copyText(clientShareUrl(caseRow), "تنسخ الرابط")}>
+                نسخ الرابط
+              </button>
+              {client?.phone && (
+                <a href={`${waLink(client.phone)}?text=${encodeURIComponent(waText)}`} target="_blank" rel="noreferrer" className={`${ghostBtn} flex-1`}>
+                  صيفط في واتساب
+                </a>
+              )}
+            </div>
+            {copied && <p role="status" className="mt-2 text-base font-semibold text-[var(--ok)]">{copied}</p>}
+            {vp.arrange && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className={`${ghostBtn} flex-1`} disabled={share.isPending} onClick={() => share.mutate("create")}>
+                  جدد الرابط (القديم يتحبس)
+                </button>
+                <button type="button" className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]" disabled={share.isPending} onClick={() => share.mutate("revoke")}>
+                  حبس الرابط
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          vp.arrange && (
+            <button type="button" className={`${primaryBtn} mt-3`} disabled={share.isPending} onClick={() => share.mutate("create")}>
+              صايب رابط الكليان
+            </button>
+          )
+        )}
+      </div>
+    </>
+  );
+}
+
 /* ---------- Case detail ---------- */
 function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack: () => void }) {
   const invalidate = useInvalidate();
@@ -1911,6 +2115,8 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
           )}
         </div>
       </div>
+
+      <CaseUpdatesAndShare vp={vp} caseRow={caseRow} client={client} />
 
       <SectionTitle
         action={
@@ -4800,6 +5006,113 @@ function ChangePasswordCard({ token }: { token: string }) {
   );
 }
 
+
+/* ---------- صفحة الكليان العمومية (/c/<token>) ---------- */
+interface PublicCase {
+  clientName: string;
+  subject: string;
+  caseNumber: string;
+  court: string;
+  caseType: string;
+  status: CaseRow["status"];
+  officeName: string;
+  latestUpdate: { action: string; nextSessionDate: string; note: string; createdAt: number } | null;
+  updates: { action: string; nextSessionDate: string; note: string; createdAt: number }[];
+  nextSessionDate: string;
+  nextSessionTime: string;
+  missingDocuments: string[];
+}
+function PublicCaseView({ token }: { token: string }) {
+  const [data, setData] = useState<PublicCase | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    fetch(`/api/public/case?token=${encodeURIComponent(token)}`)
+      .then(async (r) => {
+        const j = await r.json().catch(() => null);
+        if (!r.ok) throw new Error(j?.error || "هاد الرابط ما خدامش");
+        setData(j as PublicCase);
+      })
+      .catch((e) => setErr(e.message));
+  }, [token]);
+  const fmtDate = (ms: number) =>
+    new Intl.DateTimeFormat("ar-MA-u-nu-latn", { day: "numeric", month: "long", year: "numeric" }).format(new Date(ms));
+  return (
+    <div className="mx-auto min-h-screen w-full max-w-xl px-4 py-8" dir="rtl">
+      <p className="text-center text-lg font-bold text-[var(--brass)]">⚖️ دليل المحامي والكتاب</p>
+      {err && (
+        <div className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
+          <h1 className="text-2xl font-bold text-[var(--text)]">{err}</h1>
+          <p className="mt-2 text-lg text-[var(--dim)]">تواصل مع المكتب باش يصيفط ليك رابط جديد.</p>
+        </div>
+      )}
+      {!err && !data && <p className="mt-10 text-center text-lg text-[var(--dim)]">كنجيبو جديد الملف…</p>}
+      {data && (
+        <div className="mt-6 flex flex-col gap-4">
+          <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <p className="text-base font-semibold text-[var(--dim)]">السلام {data.clientName}، هادا جديد ملفك عند {data.officeName}</p>
+            <h1 className="mt-1 text-2xl font-bold text-[var(--text)]">{data.subject}</h1>
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-base">
+              {data.court && (
+                <div><dt className="font-semibold text-[var(--dim)]">المحكمة</dt><dd className="text-lg font-semibold text-[var(--text)]">{data.court}</dd></div>
+              )}
+              {data.caseNumber && (
+                <div><dt className="font-semibold text-[var(--dim)]">رقم الملف</dt><dd className="text-lg font-semibold text-[var(--text)]" dir="ltr">{data.caseNumber}</dd></div>
+              )}
+              <div><dt className="font-semibold text-[var(--dim)]">الحالة</dt><dd className="text-lg font-semibold text-[var(--text)]">{STATUS_LABEL[data.status]}</dd></div>
+              {data.nextSessionDate && (
+                <div>
+                  <dt className="font-semibold text-[var(--dim)]">الجلسة الجاية</dt>
+                  <dd className="text-lg font-bold text-[var(--brass)]">
+                    {fmtDay.format(parseKey(data.nextSessionDate))}
+                    {data.nextSessionTime ? ` · ${data.nextSessionTime}` : ""}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </div>
+          {data.latestUpdate ? (
+            <div className="rounded-3xl border border-[var(--brass)] bg-[var(--brass-bg)] p-5">
+              <p className="text-base font-bold text-[var(--brass)]">آخر جديد · {fmtDate(data.latestUpdate.createdAt)}</p>
+              <p className="mt-1 text-xl font-bold text-[var(--text)]">{data.latestUpdate.action}</p>
+              {data.latestUpdate.note && <p className="mt-1 text-lg text-[var(--text)]">{data.latestUpdate.note}</p>}
+            </div>
+          ) : (
+            <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
+              مازال ما تسجل حتى جديد، ملي يكون شي جديد غادي يبان هنا.
+            </p>
+          )}
+          {data.missingDocuments.length > 0 && (
+            <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <h2 className="text-xl font-bold text-[var(--danger)]">وثائق ناقصة خاصها تجي</h2>
+              <ul className="mt-2 flex flex-col gap-1">
+                {data.missingDocuments.map((d) => (
+                  <li key={d} className="text-lg text-[var(--text)]">• {d}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {data.updates.length > 1 && (
+            <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <h2 className="text-xl font-bold text-[var(--text)]">الجديد اللي فات</h2>
+              <div className="mt-3 flex flex-col gap-3">
+                {data.updates.slice(1).map((u, i) => (
+                  <div key={i} className="border-b border-[var(--border)] pb-3 last:border-0 last:pb-0">
+                    <p className="text-lg font-semibold text-[var(--text)]">{u.action}</p>
+                    <p className="text-base text-[var(--dim)]">{fmtDate(u.createdAt)}{u.note ? ` — ${u.note}` : ""}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <p className="text-center text-base text-[var(--dim)]">
+            هاد المعلومات من المكتب ديالك، والتأكيد الرسمي كيبقى عند المحكمة.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------- App ---------- */
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "today", label: "اليوم", icon: I.sun },
@@ -4811,6 +5124,8 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 ];
 
 export function App() {
+  const publicToken = /^\/c\/([A-Za-z0-9_-]{32,})$/.exec(window.location.pathname)?.[1];
+  if (publicToken) return <PublicCaseView token={publicToken} />;
   const today = toKey(new Date());
   const [mode, setMode] = useState<Mode>(() => {
     try {

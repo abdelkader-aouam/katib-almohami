@@ -29,11 +29,24 @@ export interface Client {
   notes: string;
 }
 
+export interface CaseUpdate {
+  id: number;
+  action: string;
+  nextSessionDate: string;
+  note: string;
+  createdAt: number;
+}
+
 export interface CaseRow {
   id: number;
   clientId: number;
   subject: string;
   caseNumber: string;
+  caseSeq: string;
+  caseCode: string;
+  caseYear: string;
+  updates: CaseUpdate[];
+  shareToken: string;
   court: string;
   opponent: string;
   caseType: string;
@@ -123,6 +136,9 @@ interface ActionResponses {
   deleteClient: { ok: true };
   saveCase: { id: number };
   deleteCase: { ok: true };
+  addCaseUpdate: { id: number };
+  deleteCaseUpdate: { ok: true };
+  setCaseShare: { ok: true; token: string };
   saveSession: { id: number };
   deleteSession: { ok: true };
   saveDocument: { id: number };
