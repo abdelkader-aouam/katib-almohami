@@ -153,25 +153,88 @@ function renderClients() {
 }
 
 const TEMPLATES = [
-  ['طلب تأجيل جلسة', 'إلى السيد رئيس {المحكمة}\nالموضوع: طلب تأجيل\nألتمس من جنابكم تأجيل ملف رقم {الملف} الخاص بالسيد(ة) {الكليان} إلى جلسة لاحقة قصد إعداد الدفاع.\nوتفضلوا بقبول فائق الاحترام.'],
-  ['مذكرة جوابية', 'إلى السيد رئيس {المحكمة}\nملف رقم {الملف} — لفائدة {الكليان}\nأتشرف بأن أتقدم بهذه المذكرة الجوابية ملتمساً الحكم بما يلي: …'],
-  ['طلب نسخة من الحكم', 'إلى السيد رئيس كتابة الضبط بـ{المحكمة}\nأطلب تسليمي نسخة من الحكم الصادر في ملف رقم {الملف} لفائدة {الكليان}.'],
-  ['طلب تنفيذ حكم', 'إلى السيد رئيس {المحكمة}\nأطلب تنفيذ الحكم الصادر في ملف رقم {الملف} لفائدة {الكليان}.'],
-  ['إنذار بالأداء', 'إنذار\nإلى السيد(ة) {الكليان}\nننذركم بأداء المبلغ المستحق داخل أجل … أيام من تاريخ التوصل، وإلا اضطررنا لسلوك المساطر القانونية.'],
-  ['تصريح بالشرف', 'أنا الموقع أسفله {الكليان}، أصرح بشرفي أن …\nحرر بـ… بتاريخ …\nالإمضاء:'],
-  ['وكالة', 'أنا الموقع أسفله {الكليان}، أوكل بموجب هذا … للقيام مقامي في …\nحرر بتاريخ … الإمضاء:'],
-  ['شكاية', 'إلى السيد وكيل الملك لدى {المحكمة}\nالموضوع: شكاية\nأتقدم أنا {الكليان} بشكاية ضد … من أجل …'],
-  ['طلب شهادة', 'إلى السيد …\nأطلب تسليمي شهادة … لفائدة {الكليان}. وتفضلوا بقبول الاحترام.'],
-  ['عقد كراء (نموذج)', 'عقد كراء بين {الكليان} (المكري) و… (المكتري) حول المحل الكائن بـ… بمبلغ … درهم شهرياً ابتداء من …'],
-  ['طلب خبرة', 'إلى السيد رئيس {المحكمة}\nملف رقم {الملف}\nألتمس الأمر بإجراء خبرة في الموضوع لفائدة {الكليان}.'],
-  ['محضر معاينة (طلب)', 'إلى السيد رئيس {المحكمة}\nأطلب الانتقال للمعاينة بخصوص ملف رقم {الملف} لفائدة {الكليان}.']
+  ['طلب تأجيل جلسة', 'إلى السيد رئيس {المحكمة}\nالموضوع: طلب تأجيل\nألتمس من جنابكم تأجيل ملف رقم {الملف} الخاص بالسيد(ة) {الكليان} إلى جلسة لاحقة قصد {سبب التأجيل}.\nحرر بـ{المدينة} بتاريخ {التاريخ}\nوتفضلوا بقبول فائق الاحترام.'],
+  ['مذكرة جوابية', 'إلى السيد رئيس {المحكمة}\nملف رقم {الملف} — لفائدة {الكليان}\nأتشرف بأن أتقدم بهذه المذكرة الجوابية ملتمساً الحكم بما يلي: {طلبات المذكرة}'],
+  ['طلب نسخة من الحكم', 'إلى السيد رئيس كتابة الضبط بـ{المحكمة}\nأطلب تسليمي نسخة من الحكم الصادر بتاريخ {تاريخ الحكم} في ملف رقم {الملف} لفائدة {الكليان}.'],
+  ['طلب تنفيذ حكم', 'إلى السيد رئيس {المحكمة}\nأطلب تنفيذ الحكم الصادر بتاريخ {تاريخ الحكم} في ملف رقم {الملف} لفائدة {الكليان}.'],
+  ['إنذار بالأداء', 'إنذار\nإلى السيد(ة) {الكليان}\nننذركم بأداء مبلغ {المبلغ} درهم المستحق عن {سبب الاستحقاق} داخل أجل {عدد الأيام} أيام من تاريخ التوصل، وإلا اضطررنا لسلوك المساطر القانونية.\nحرر بـ{المدينة} بتاريخ {التاريخ}'],
+  ['تصريح بالشرف', 'أنا الموقع أسفله {الكليان}، أصرح بشرفي أن {موضوع التصريح}\nحرر بـ{المدينة} بتاريخ {التاريخ}\nالإمضاء:'],
+  ['وكالة', 'أنا الموقع أسفله {الكليان}، أوكل بموجب هذا {الوكيل} للقيام مقامي في {موضوع الوكالة}\nحرر بـ{المدينة} بتاريخ {التاريخ}\nالإمضاء:'],
+  ['شكاية', 'إلى السيد وكيل الملك لدى {المحكمة}\nالموضوع: شكاية\nأتقدم أنا {الكليان} بشكاية ضد {المشتكى به} من أجل {موضوع الشكاية}.\nتفاصيل الشكاية: {تفاصيل الشكاية}'],
+  ['طلب شهادة', 'إلى السيد {الجهة}\nأطلب تسليمي شهادة {نوع الشهادة} لفائدة {الكليان}. وتفضلوا بقبول الاحترام.'],
+  ['عقد كراء (نموذج)', 'عقد كراء بين {الكليان} (المكري) و{المكتري} (المكتري) حول المحل الكائن بـ{عنوان المحل} بمبلغ {المبلغ الشهري} درهم شهرياً ابتداء من {تاريخ البداية} إلى {تاريخ النهاية}.'],
+  ['طلب خبرة', 'إلى السيد رئيس {المحكمة}\nملف رقم {الملف}\nألتمس الأمر بإجراء خبرة في {موضوع الخبرة} لفائدة {الكليان}.'],
+  ['محضر معاينة (طلب)', 'إلى السيد رئيس {المحكمة}\nأطلب الانتقال إلى {مكان المعاينة} للمعاينة بخصوص ملف رقم {الملف} لفائدة {الكليان}.']
 ];
+// بيانات الوثيقة اللي كيعمرها المستخدم — كتبقى محفوظة ملي يبدل القالب
+let docValues = {};
+let docEdited = new Set();
+const DOC_AUTO = ['الكليان', 'الملف', 'المحكمة'];
+const docFieldsOf = (body) => [...new Set([...body.matchAll(/\{([^{}]+)\}/g)].map(m => m[1].trim()))];
+function docDisplay(name, value) {
+  const v = String(value ?? '').trim();
+  // خانات التاريخ كتختار من التقويم وكتتكتب في الورقة نهار/شهر/عام
+  if (name.includes('تاريخ') && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    const [y, m, d] = v.split('-'); return `${d}/${m}/${y}`;
+  }
+  return v;
+}
+function docAutoValues() {
+  const c = DATA.cases.find(x => x.id == $('#docCase').value);
+  if (!c) return { 'الكليان': '', 'الملف': '', 'المحكمة': '' };
+  const name = clientName(c.clientId);
+  return {
+    'الكليان': name === '—' ? '' : name,
+    'الملف': c.number || '',
+    'المحكمة': c.court ? `المحكمة ${c.courtType} بـ${c.court}` : ''
+  };
+}
+function docFilledHtml(forPrint) {
+  const [title, body] = TEMPLATES[Number($('#docTpl').value)];
+  const render = (line) => line.split(/(\{[^{}]+\})/g).map(part => {
+    const m = part.match(/^\{([^{}]+)\}$/);
+    if (!m) return esc(part);
+    const name = m[1].trim();
+    const v = docDisplay(name, docValues[name]);
+    if (v) return `<span class="doc-val">${esc(v)}</span>`;
+    return forPrint ? '………………' : `<span class="doc-missing">[${esc(name)}]</span>`;
+  }).join('');
+  return `<h2>${esc(title)}</h2>` + body.split('\n').map(l => `<p>${render(l)}</p>`).join('');
+}
+function buildDocFields() {
+  const [, body] = TEMPLATES[Number($('#docTpl').value)];
+  const auto = docAutoValues();
+  // الكليان/الملف/المحكمة كيتعمرو من الملف، إلا كان المستخدم بدلهم بيدو
+  DOC_AUTO.forEach(k => { if (!docEdited.has(k)) docValues[k] = auto[k]; });
+  const longField = (n) => /موضوع|طلبات|تفاصيل|سبب/.test(n);
+  $('#docFields').innerHTML = docFieldsOf(body).map(name => {
+    const v = esc(docValues[name] || '');
+    const input = longField(name)
+      ? `<textarea data-doc-field="${esc(name)}" rows="3" placeholder="كتب ${esc(name)} هنا">${v}</textarea>`
+      : `<input data-doc-field="${esc(name)}" ${name.includes('تاريخ') ? 'type="date"' : ''} ${/مبلغ|عدد/.test(name) ? 'inputmode="numeric"' : ''} value="${v}" placeholder="كتب ${esc(name)} هنا">`;
+    return `<div class="doc-field"><label>${esc(name)}${DOC_AUTO.includes(name) ? ' <span class="muted">(من الملف، تقدر تبدلو)</span>' : ''}</label>${input}</div>`;
+  }).join('');
+  document.querySelectorAll('[data-doc-field]').forEach(el => {
+    el.oninput = () => {
+      docValues[el.dataset.docField] = el.value;
+      docEdited.add(el.dataset.docField);
+      $('#docPreview').innerHTML = docFilledHtml(false);
+    };
+  });
+  $('#docPreview').innerHTML = docFilledHtml(false);
+}
 function renderDocs() {
   $('#tab-docs').innerHTML = `<h2>الوثائق</h2>
   <div class="card"><h3>قالب جاهز للطباعة A4</h3>
+    <label>اختار القالب</label>
     <select id="docTpl">${TEMPLATES.map((t, i) => `<option value="${i}">${t[0]}</option>`).join('')}</select>
-    <select id="docCase">${DATA.cases.map(c => `<option value="${c.id}">ملف ${esc(c.number)} — ${esc(clientName(c.clientId))}</option>`).join('') || '<option value="">بلا ملف</option>'}</select>
-    <button class="primary big" id="docPrint">🖨️ عمر واطبع</button>
+    <label>الملف (اختياري — كيعمر الكليان ورقم الملف والمحكمة بوحدو)</label>
+    <select id="docCase"><option value="">بلا ملف</option>${DATA.cases.map(c => `<option value="${c.id}">ملف ${esc(c.number)} — ${esc(clientName(c.clientId))}</option>`).join('')}</select>
+    <h3>✍️ عمر بيانات الوثيقة</h3>
+    <div id="docFields"></div>
+    <h3>👀 المعاينة — هاكا غادي تخرج الورقة</h3>
+    <div id="docPreview" class="doc-preview"></div>
+    <button class="primary big" id="docPrint">🖨️ اطبع الوثيقة</button>
     <p class="muted">القوالب نماذج للمساعدة، راجعها قبل الإيداع. الشهادات الرسمية كتخرج غير من الإدارة.</p></div>
   <div class="card"><h3>رفع صورة وثيقة عند الكليان</h3>
     <select id="upClient">${DATA.clients.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') || '<option value="">زيد كليان أولاً</option>'}</select>
@@ -180,12 +243,18 @@ function renderDocs() {
   ${DATA.uploads.map(u => `<div class="item"><h3>${esc(u.name)}</h3><div class="muted">${esc(clientName(u.clientId))}</div>
     <img class="thumb" src="${u.dataUrl}">
     <button class="danger" onclick="delItem('uploads',${u.id})">مسح</button></div>`).join('')}`;
+  $('#docTpl').onchange = buildDocFields;
+  $('#docCase').onchange = () => {
+    // ملي يبدل الملف، البيانات التلقائية كتتعاود من الملف الجديد
+    DOC_AUTO.forEach(k => docEdited.delete(k));
+    buildDocFields();
+  };
+  buildDocFields();
   $('#docPrint').onclick = () => {
-    const [title, body] = TEMPLATES[Number($('#docTpl').value)];
-    const c = DATA.cases.find(x => x.id == $('#docCase').value) || {};
-    const filled = body.replaceAll('{الكليان}', clientName(c.clientId)).replaceAll('{الملف}', c.number || '…')
-      .replaceAll('{المحكمة}', c.court ? `المحكمة ${c.courtType} بـ${c.court}` : 'المحكمة …');
-    $('#printArea').innerHTML = `<h2>${esc(title)}</h2>` + filled.split('\n').map(l => `<p>${esc(l)}</p>`).join('');
+    const [, body] = TEMPLATES[Number($('#docTpl').value)];
+    const empty = docFieldsOf(body).filter(n => !String(docValues[n] ?? '').trim());
+    if (empty.length && !confirm(`بقى شي خانات خاويين: ${empty.join('، ')}.\nتطبع هاكا؟`)) return;
+    $('#printArea').innerHTML = docFilledHtml(true);
     window.print();
   };
   $('#upBtn').onclick = () => {
