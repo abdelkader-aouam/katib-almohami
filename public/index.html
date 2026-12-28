@@ -2,66 +2,22 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>دليل المحامي والكتاب</title>
-<meta name="theme-color" content="#1b3a5c">
+<meta name="theme-color" content="#16283f">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header id="topbar" class="hidden">
-  <div class="brand">⚖️ دليل المحامي والكتاب</div>
-  <nav id="tabs">
-    <button data-tab="today">اليوم</button>
-    <button data-tab="planning">البلانينغ</button>
-    <button data-tab="cases">الملفات</button>
-    <button data-tab="clients">الكليان</button>
-    <button data-tab="docs">الوثائق</button>
-    <button data-tab="tasks">المهام <span id="taskBadge" class="badge hidden"></span></button>
-    <button data-tab="admin" id="adminTab" class="hidden">الحسابات</button>
-  </nav>
-  <div class="userbox"><span id="who"></span><button id="logoutBtn" class="small">خروج</button></div>
-</header>
-
-<main>
-  <section id="authView" class="card auth">
-    <h1>⚖️ دليل المحامي والكتاب</h1>
-    <div id="setupBox" class="hidden">
-      <p>أول مرة: صايب حساب المدير (مرة وحدة).</p>
-      <input id="suName" placeholder="الاسم الكامل">
-      <input id="suUser" placeholder="اسم الدخول" dir="ltr">
-      <input id="suPass" type="password" placeholder="كلمة السر">
-      <button id="setupBtn" class="primary big">صايب حساب المدير</button>
-    </div>
-    <div id="loginBox">
-      <input id="liUser" placeholder="اسم الدخول" dir="ltr">
-      <input id="liPass" type="password" placeholder="كلمة السر">
-      <button id="loginBtn" class="primary big">دخل</button>
-      <hr>
-      <p>ما عندكش حساب؟ طلب حساب وغادي يوافق عليه المدير:</p>
-      <input id="rgName" placeholder="الاسم الكامل">
-      <input id="rgUser" placeholder="اسم الدخول" dir="ltr">
-      <input id="rgPass" type="password" placeholder="كلمة السر">
-      <select id="rgRole"><option>كاتب</option><option>محامي</option></select>
-      <button id="registerBtn" class="big">طلب حساب</button>
-    </div>
-    <p id="authMsg" class="msg"></p>
-    <button id="installBtn" class="hidden big">📲 ثبّت الأبليكاسيو في التيليفون</button>
-  </section>
-
-  <section id="appView" class="hidden">
-    <div id="tab-today" class="tab"></div>
-    <div id="tab-planning" class="tab hidden"></div>
-    <div id="tab-cases" class="tab hidden"></div>
-    <div id="tab-clients" class="tab hidden"></div>
-    <div id="tab-docs" class="tab hidden"></div>
-    <div id="tab-tasks" class="tab hidden"></div>
-    <div id="tab-admin" class="tab hidden"></div>
-  </section>
-</main>
-<div id="printArea" class="hidden"></div>
-<script src="/courts.js"></script>
-<script src="/app.js"></script>
+<div id="root"></div>
+<script src="/app.js" defer></script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js").catch(function () {});
+  });
+}
+</script>
 </body>
 </html>
