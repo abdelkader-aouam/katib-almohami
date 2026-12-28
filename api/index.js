@@ -1,13 +1,28 @@
 // دليل المحامي والكتاب — Vercel serverless API + Neon Postgres
-// نفس endpoints والردود اللي كتستعملها public/app.js
+// الواجهة الجديدة: POST /api/actions بجسم {action,args} (نفس منطق ورسائل
+// ts-spaces/ktb-lmhmy الأصلي)، مع بقاء endpoints القديمة للتوافق.
+// التخزين: جداول Neon الحالية accounts/sessions/workspaces كما هي، مع أعمدة
+// مضافة فقط بـADD COLUMN IF NOT EXISTS. بيانات كل حساب في workspaces.data
+// بصيغة {v:2,...}، والصيغة القديمة كتترحل عند أول قراءة بلا مسح.
+// بلا DATABASE_URL: fallback محلي ملف JSON (للاختبار فقط).
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const KINDS = ['clients', 'cases', 'tasks', 'uploads'];
-const emptyWs = () => ({ clients: [], cases: [], tasks: [], uploads: [], nextId: 1 });
+const MAX_FAILED = 5;
+const LOCKOUT_MS = 5 * 60 * 1000;
+const TRIAL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_FILE_BYTES = 11 * 1024 * 1024;
+const MAX_BODY_BYTES = 17 * 1024 * 1024; // يكفي ~15MB base64 + JSON
+const COLLECTIONS = ['clients', 'cases', 'sessions', 'documents', 'tasks', 'files', 'savedDocuments'];
 
-// ---------- كلمات السر والجلسات ----------
+class ApiError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+const fail = (message, status) => { throw new ApiError(message, status); };
+
+/* ---------- كلمات السر والجلسات ---------- */
+// نفس صيغة الحسابات الموجودة: salt:scryptHex — ما كتتبدلش.
 const hashPass = (pw) => {
   const salt = crypto.randomBytes(16).toString('hex');
   return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex');
@@ -20,17 +35,58 @@ const checkPass = (pw, stored) => {
   return buf.length === calc.length && crypto.timingSafeEqual(calc, buf);
 };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const publicUser = (u) => ({ id: u.id, name: u.name, username: u.username, role: u.role, is_admin: !!u.is_admin, status: u.status });
+const normalizeUsername = (u) => String(u || '').trim().toLowerCase();
+const toMs = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : t;
+};
+const isAdminAccount = (a) => !!a && (!!a.is_admin || a.role === 'مدير' || a.role === 'admin');
+const professionOf = (a) => {
+  if (a.profession === 'lawyer' || a.profession === 'محامي') return 'lawyer';
+  if (a.profession === 'clerk' || a.profession === 'كاتب') return 'clerk';
+  return a.role === 'محامي' || a.role === 'lawyer' ? 'lawyer' : 'clerk';
+};
+const arabicRoleOf = (a) => (isAdminAccount(a) ? 'مدير' : professionOf(a) === 'lawyer' ? 'محامي' : 'كاتب');
 
-// ---------- طبقة التخزين ----------
-// Production: Neon Postgres عبر DATABASE_URL. محلياً بلا DATABASE_URL: ملف JSON.
+function accountOut(a) {
+  let approvedAt = toMs(a.approved_at);
+  // الحسابات القديمة active بلا approved_at: البداية هي created_at (في الرد فقط).
+  if (approvedAt === null && a.status === 'active') approvedAt = toMs(a.created_at);
+  return {
+    id: a.id,
+    name: a.name,
+    username: a.username,
+    profession: professionOf(a),
+    role: isAdminAccount(a) ? 'admin' : 'member',
+    status: a.status,
+    isPrimary: !!a.is_primary,
+    createdAt: toMs(a.created_at) || 0,
+    lastLoginAt: toMs(a.last_login_at),
+    approvedAt,
+    trialEndsAt: approvedAt === null ? null : approvedAt + TRIAL_MS,
+    paidUntil: toMs(a.paid_until),
+  };
+}
+const publicUser = (u) => ({
+  id: u.id, name: u.name, username: u.username,
+  role: arabicRoleOf(u), is_admin: isAdminAccount(u), status: u.status,
+});
+
+/* ---------- طبقة التخزين ---------- */
 let sql = null;
+let sqlUrl = null;
 let tablesReady = null;
 function getSql() {
-  if (!process.env.DATABASE_URL) return null;
-  if (!sql) {
+  const url = process.env.DATABASE_URL;
+  if (!url) return null;
+  if (!sql || sqlUrl !== url) {
     const { neon } = require('@neondatabase/serverless');
-    sql = neon(process.env.DATABASE_URL);
+    sql = neon(url);
+    sqlUrl = url;
+    tablesReady = null;
   }
   return sql;
 }
@@ -51,110 +107,222 @@ async function ensureTables() {
       await q`CREATE TABLE IF NOT EXISTS workspaces(
         account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
         data JSONB NOT NULL DEFAULT '{}'::jsonb)`;
-    })();
+      // أعمدة مضافة فقط — بلا مسح ولا تبديل الموجود.
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS profession TEXT`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_primary BOOLEAN NOT NULL DEFAULT FALSE`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ`;
+    })().catch((e) => { tablesReady = null; throw e; });
   }
   await tablesReady;
 }
 
-// fallback محلي (تطوير فقط)
-const LOCAL_FILE = process.env.LOCAL_DATA_FILE || path.join(__dirname, '..', 'data', 'local.json');
+// fallback محلي (تطوير/اختبار فقط) — نفس شكل الصفوف ديال Neon.
+const localFile = () =>
+  process.env.LOCAL_DATA_FILE || path.join(__dirname, '..', 'data', 'local.json');
 function localLoad() {
-  try { return JSON.parse(fs.readFileSync(LOCAL_FILE, 'utf8')); }
-  catch { return { accounts: [], sessions: [], workspaces: {}, nextAccountId: 1 }; }
+  let db;
+  try { db = JSON.parse(fs.readFileSync(localFile(), 'utf8')); }
+  catch { db = {}; }
+  if (!Array.isArray(db.accounts)) db.accounts = [];
+  if (!Array.isArray(db.sessions)) db.sessions = [];
+  if (!db.workspaces || typeof db.workspaces !== 'object') db.workspaces = {};
+  if (!db.nextAccountId) {
+    db.nextAccountId = db.accounts.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1;
+  }
+  return db;
 }
 function localSave(db) {
-  fs.mkdirSync(path.dirname(LOCAL_FILE), { recursive: true });
-  fs.writeFileSync(LOCAL_FILE, JSON.stringify(db));
+  const file = localFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db));
+  fs.renameSync(tmp, file);
 }
 
+const ACCOUNT_COLUMNS = [
+  'name', 'username', 'password_hash', 'role', 'is_admin', 'status', 'profession',
+  'is_primary', 'failed_attempts', 'locked_until', 'last_login_at', 'approved_at', 'paid_until',
+];
+const TIME_COLUMNS = new Set(['locked_until', 'last_login_at', 'approved_at', 'paid_until']);
+const dbValue = (col, v) => {
+  if (v === undefined) return null;
+  if (TIME_COLUMNS.has(col)) {
+    const ms = toMs(v);
+    return ms === null ? null : new Date(ms).toISOString();
+  }
+  return v;
+};
+
 const store = {
+  async countAccounts() {
+    const q = getSql();
+    if (q) { const r = await q`SELECT COUNT(*)::int c FROM accounts`; return r[0].c; }
+    return localLoad().accounts.length;
+  },
   async hasAdmin() {
     const q = getSql();
-    if (q) { const r = await q`SELECT COUNT(*)::int c FROM accounts WHERE is_admin=TRUE`; return r[0].c > 0; }
-    return localLoad().accounts.some(a => a.is_admin);
-  },
-  async createAccount({ name, username, password, role, is_admin, status }) {
-    const q = getSql();
-    const password_hash = hashPass(password);
     if (q) {
-      const r = await q`INSERT INTO accounts(name,username,password_hash,role,is_admin,status)
-        VALUES(${name},${username},${password_hash},${role},${!!is_admin},${status}) RETURNING *`;
-      await q`INSERT INTO workspaces(account_id,data) VALUES(${r[0].id},${JSON.stringify(emptyWs())}::jsonb) ON CONFLICT DO NOTHING`;
-      return r[0];
+      const r = await q`SELECT COUNT(*)::int c FROM accounts WHERE is_admin=TRUE OR role='مدير'`;
+      return r[0].c > 0;
+    }
+    return localLoad().accounts.some(isAdminAccount);
+  },
+  async createAccount(fields) {
+    const q = getSql();
+    const row = {
+      name: fields.name, username: fields.username, password_hash: fields.password_hash,
+      role: fields.role, is_admin: !!fields.is_admin, status: fields.status,
+      profession: fields.profession || null, is_primary: !!fields.is_primary,
+      failed_attempts: 0, locked_until: null, last_login_at: null,
+      approved_at: fields.approved_at ? new Date(fields.approved_at).toISOString() : null,
+      paid_until: null,
+    };
+    if (q) {
+      try {
+        const r = await q`INSERT INTO accounts(name,username,password_hash,role,is_admin,status,profession,is_primary,approved_at)
+          VALUES(${row.name},${row.username},${row.password_hash},${row.role},${row.is_admin},${row.status},${row.profession},${row.is_primary},${row.approved_at})
+          RETURNING *`;
+        await q`INSERT INTO workspaces(account_id,data) VALUES(${r[0].id},${JSON.stringify(emptyWs())}::jsonb) ON CONFLICT DO NOTHING`;
+        return r[0];
+      } catch (e) {
+        if (e && e.code === '23505') fail('هاد اسم الدخول مستعمل، اختار واحد آخر');
+        throw e;
+      }
     }
     const db = localLoad();
-    const acc = { id: db.nextAccountId++, name, username, password_hash, role, is_admin: !!is_admin, status, created_at: new Date().toISOString() };
-    db.accounts.push(acc); db.workspaces[acc.id] = emptyWs(); localSave(db);
+    const acc = { id: db.nextAccountId++, ...row, created_at: new Date().toISOString() };
+    db.accounts.push(acc);
+    db.workspaces[acc.id] = emptyWs();
+    localSave(db);
     return acc;
   },
   async byUsername(username) {
     const q = getSql();
-    if (q) { const r = await q`SELECT * FROM accounts WHERE username=${username}`; return r[0] || null; }
-    return localLoad().accounts.find(a => a.username === username) || null;
+    const u = normalizeUsername(username);
+    if (q) { const r = await q`SELECT * FROM accounts WHERE lower(username)=${u}`; return r[0] || null; }
+    return localLoad().accounts.find((a) => normalizeUsername(a.username) === u) || null;
   },
   async byId(id) {
     const q = getSql();
     if (q) { const r = await q`SELECT * FROM accounts WHERE id=${id}`; return r[0] || null; }
-    return localLoad().accounts.find(a => a.id === id) || null;
+    return localLoad().accounts.find((a) => a.id === id) || null;
   },
   async listAccounts() {
     const q = getSql();
-    if (q) return q`SELECT id,name,username,role,is_admin,status,created_at FROM accounts ORDER BY id`;
-    return localLoad().accounts.map(({ password_hash, ...a }) => a);
+    if (q) return q`SELECT * FROM accounts ORDER BY id`;
+    return [...localLoad().accounts].sort((a, b) => a.id - b.id);
   },
-  async setStatus(id, status) {
+  async updateAccount(id, fields) {
+    const cols = Object.keys(fields).filter((c) => ACCOUNT_COLUMNS.includes(c));
+    if (!cols.length) return;
     const q = getSql();
-    if (q) { await q`UPDATE accounts SET status=${status} WHERE id=${id}`; return; }
-    const db = localLoad(); const a = db.accounts.find(x => x.id === id); if (a) a.status = status; localSave(db);
+    if (q) {
+      const sets = cols.map((c, i) => `${c}=$${i + 1}`).join(', ');
+      await q.query(
+        `UPDATE accounts SET ${sets} WHERE id=$${cols.length + 1}`,
+        [...cols.map((c) => dbValue(c, fields[c])), id],
+      );
+      return;
+    }
+    const db = localLoad();
+    const a = db.accounts.find((x) => x.id === id);
+    if (a) {
+      for (const c of cols) a[c] = TIME_COLUMNS.has(c) ? dbValue(c, fields[c]) : fields[c];
+      localSave(db);
+    }
   },
-  async setPassword(id, password) {
-    const q = getSql(); const password_hash = hashPass(password);
-    if (q) { await q`UPDATE accounts SET password_hash=${password_hash} WHERE id=${id}`; return; }
-    const db = localLoad(); const a = db.accounts.find(x => x.id === id); if (a) a.password_hash = password_hash; localSave(db);
+  async setPrimary(id) {
+    const q = getSql();
+    if (q) {
+      await q`UPDATE accounts SET is_primary=FALSE`;
+      await q`UPDATE accounts SET is_primary=TRUE WHERE id=${id}`;
+      return;
+    }
+    const db = localLoad();
+    db.accounts.forEach((a) => { a.is_primary = a.id === id; });
+    localSave(db);
   },
   async deleteAccount(id) {
     const q = getSql();
-    if (q) { await q`DELETE FROM accounts WHERE id=${id}`; return; } // sessions/workspaces CASCADE
+    if (q) {
+      await q`DELETE FROM sessions WHERE account_id=${id}`;
+      await q`DELETE FROM workspaces WHERE account_id=${id}`;
+      await q`DELETE FROM accounts WHERE id=${id}`;
+      return;
+    }
     const db = localLoad();
-    db.accounts = db.accounts.filter(a => a.id !== id);
-    db.sessions = db.sessions.filter(s => s.account_id !== id);
-    delete db.workspaces[id]; localSave(db);
+    db.accounts = db.accounts.filter((a) => a.id !== id);
+    db.sessions = db.sessions.filter((s) => s.account_id !== id);
+    delete db.workspaces[id];
+    localSave(db);
   },
   async createSession(accountId) {
     const token = crypto.randomBytes(32).toString('hex');
     const q = getSql();
     if (q) await q`INSERT INTO sessions(token_hash,account_id) VALUES(${sha(token)},${accountId})`;
-    else { const db = localLoad(); db.sessions.push({ token_hash: sha(token), account_id: accountId }); localSave(db); }
+    else {
+      const db = localLoad();
+      const now = new Date().toISOString();
+      db.sessions.push({ token_hash: sha(token), account_id: accountId, created_at: now, last_seen: now });
+      localSave(db);
+    }
     return token;
   },
+  // الجلسة كتبقى حتى logout (بلا انتهاء عملي)؛ pending/disabled ما كيدخلوش.
   async sessionAccount(token) {
+    if (!token || typeof token !== 'string' || token.length > 200) return null;
     const q = getSql();
+    let account = null;
     if (q) {
       const r = await q`SELECT a.* FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=${sha(token)}`;
-      if (r[0]) await q`UPDATE sessions SET last_seen=now() WHERE token_hash=${sha(token)}`;
-      return r[0] || null;
+      account = r[0] || null;
+      if (account) await q`UPDATE sessions SET last_seen=now() WHERE token_hash=${sha(token)}`;
+    } else {
+      const db = localLoad();
+      const s = db.sessions.find((x) => x.token_hash === sha(token));
+      if (s) {
+        account = db.accounts.find((a) => a.id === s.account_id) || null;
+        if (account) { s.last_seen = new Date().toISOString(); localSave(db); }
+      }
     }
-    const db = localLoad();
-    const s = db.sessions.find(x => x.token_hash === sha(token));
-    return s ? db.accounts.find(a => a.id === s.account_id) || null : null;
+    return account && account.status === 'active' ? account : null;
   },
   async deleteSession(token) {
+    if (!token) return;
     const q = getSql();
     if (q) { await q`DELETE FROM sessions WHERE token_hash=${sha(token)}`; return; }
-    const db = localLoad(); db.sessions = db.sessions.filter(s => s.token_hash !== sha(token)); localSave(db);
+    const db = localLoad();
+    db.sessions = db.sessions.filter((s) => s.token_hash !== sha(token));
+    localSave(db);
   },
-  async deleteAccountSessions(accountId) {
+  async deleteAccountSessions(accountId, exceptToken) {
     const q = getSql();
-    if (q) { await q`DELETE FROM sessions WHERE account_id=${accountId}`; return; }
-    const db = localLoad(); db.sessions = db.sessions.filter(s => s.account_id !== accountId); localSave(db);
+    if (q) {
+      if (exceptToken) {
+        await q`DELETE FROM sessions WHERE account_id=${accountId} AND token_hash<>${sha(exceptToken)}`;
+      } else {
+        await q`DELETE FROM sessions WHERE account_id=${accountId}`;
+      }
+      return;
+    }
+    const db = localLoad();
+    db.sessions = db.sessions.filter(
+      (s) => s.account_id !== accountId || (exceptToken && s.token_hash === sha(exceptToken)),
+    );
+    localSave(db);
   },
-  async getWorkspace(accountId) {
+  async getWorkspaceRaw(accountId) {
     const q = getSql();
     if (q) {
       const r = await q`SELECT data FROM workspaces WHERE account_id=${accountId}`;
-      return { ...emptyWs(), ...(r[0] ? r[0].data : {}) };
+      return r[0] ? r[0].data : null;
     }
-    return { ...emptyWs(), ...(localLoad().workspaces[accountId] || {}) };
+    const data = localLoad().workspaces[accountId];
+    return data === undefined ? null : data;
   },
   async saveWorkspace(accountId, data) {
     const q = getSql();
@@ -163,11 +331,820 @@ const store = {
         ON CONFLICT(account_id) DO UPDATE SET data=EXCLUDED.data`;
       return;
     }
-    const db = localLoad(); db.workspaces[accountId] = data; localSave(db);
+    const db = localLoad();
+    db.workspaces[accountId] = data;
+    localSave(db);
   },
 };
 
-// ---------- HTTP helpers ----------
+/* ---------- صيغة workspace v2 والترحيل من القديمة ---------- */
+function emptyWs() {
+  return {
+    v: 2, clients: [], cases: [], sessions: [], documents: [], tasks: [],
+    files: [], savedDocuments: [],
+    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1 },
+  };
+}
+const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+const intOrNull = (v) => {
+  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v;
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+const arr = (v) => (Array.isArray(v) ? v : []);
+
+function parseDataUrl(dataUrl) {
+  const m = /^data:([^;,]*)?(;base64)?,([\s\S]*)$/.exec(str(dataUrl));
+  if (!m) return null;
+  const contentType = (m[1] || 'application/octet-stream').toLowerCase();
+  let dataBase64;
+  if (m[2]) dataBase64 = m[3].replace(/\s/g, '');
+  else {
+    try { dataBase64 = Buffer.from(decodeURIComponent(m[3]), 'utf8').toString('base64'); }
+    catch { dataBase64 = Buffer.from(m[3], 'utf8').toString('base64'); }
+  }
+  let sizeBytes = 0;
+  try { sizeBytes = Buffer.from(dataBase64, 'base64').length; } catch { /* يبقى 0 */ }
+  return { contentType, dataBase64, sizeBytes };
+}
+
+// كتحول أي شكل قديم/ناقص لصيغة v2 كاملة بلا ما تمسح والو.
+// القديم (public/app.js): clients[{id,name,phone,notes}]
+// cases[{id,clientId,courtType,court,number,sessions:[تواريخ],checklist:[{label,done}],notes}]
+// tasks[{id,title,date,done}] uploads[{id,clientId,name,dataUrl}] nextId واحد.
+function normalizeWs(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const isV2 = src.v === 2;
+  const ws = emptyWs();
+  const oldNext = intOrNull(src.nextId) || 1;
+  const alloc = {};
+  for (const k of COLLECTIONS) {
+    const maxId = arr(src[k]).reduce((m, x) => Math.max(m, intOrNull(x && x.id) || 0), 0);
+    const declared = src.nextIds && intOrNull(src.nextIds[k]);
+    ws.nextIds[k] = Math.max(declared || 1, maxId + 1, isV2 ? 1 : oldNext);
+    alloc[k] = () => ws.nextIds[k]++;
+  }
+  const idOf = (k, x) => intOrNull(x && x.id) || alloc[k]();
+
+  ws.clients = arr(src.clients).map((c) => ({
+    id: idOf('clients', c),
+    name: str(c.name) || [str(c.firstName), str(c.lastName)].filter(Boolean).join(' '),
+    firstName: str(c.firstName), lastName: str(c.lastName),
+    phone: str(c.phone), cin: str(c.cin), address: str(c.address), notes: str(c.notes),
+  }));
+
+  const embeddedSessions = [];
+  const embeddedDocuments = [];
+  ws.cases = arr(src.cases).map((c) => {
+    const id = idOf('cases', c);
+    const caseNumber = str(c.caseNumber) || str(c.number);
+    let court = str(c.court);
+    const courtType = str(c.courtType);
+    if (courtType && court && !court.includes(courtType)) court = `المحكمة ${courtType} بـ${court}`;
+    else if (!court && courtType) court = courtType;
+    // جلسات مضمنة في الملف القديم: تواريخ نصية ولا objects.
+    for (const s of arr(c.sessions)) {
+      if (typeof s === 'string') {
+        if (s) embeddedSessions.push({ id: alloc.sessions(), caseId: id, date: s, time: '', courtroom: '', result: '', done: false });
+      } else if (s && typeof s === 'object' && str(s.date)) {
+        embeddedSessions.push({
+          id: alloc.sessions(), caseId: id, date: str(s.date), time: str(s.time),
+          courtroom: str(s.courtroom), result: str(s.result), done: !!s.done,
+        });
+      }
+    }
+    // وثائق مضمنة: docs نصية (missing) ولا checklist [{label,done}].
+    const docItems = [...arr(c.docs), ...arr(c.checklist), ...arr(c.documents)];
+    for (const d of docItems) {
+      if (typeof d === 'string') {
+        if (d.trim()) embeddedDocuments.push({ id: alloc.documents(), caseId: id, name: d, status: 'missing', notes: '' });
+      } else if (d && typeof d === 'object') {
+        const name = str(d.name) || str(d.label);
+        if (!name) continue;
+        const status = ['missing', 'received', 'filed'].includes(d.status)
+          ? d.status : d.done ? 'received' : 'missing';
+        embeddedDocuments.push({ id: alloc.documents(), caseId: id, name, status, notes: str(d.notes) });
+      }
+    }
+    return {
+      id, clientId: intOrNull(c.clientId) || 0,
+      subject: str(c.subject) || (caseNumber ? `ملف ${caseNumber}` : ''),
+      caseNumber, court,
+      opponent: str(c.opponent),
+      caseType: str(c.caseType) || 'مدني',
+      status: ['open', 'judged', 'closed'].includes(c.status) ? c.status : 'open',
+      notes: str(c.notes),
+    };
+  });
+
+  ws.sessions = [
+    ...arr(src.sessions).map((s) => ({
+      id: idOf('sessions', s), caseId: intOrNull(s.caseId) || 0, date: str(s.date),
+      time: str(s.time), courtroom: str(s.courtroom), result: str(s.result), done: !!s.done,
+    })),
+    ...embeddedSessions,
+  ];
+  ws.documents = [
+    ...arr(src.documents).map((d) => ({
+      id: idOf('documents', d), caseId: intOrNull(d.caseId) || 0, name: str(d.name) || str(d.label),
+      status: ['missing', 'received', 'filed'].includes(d.status) ? d.status : 'missing',
+      notes: str(d.notes),
+    })),
+    ...embeddedDocuments,
+  ];
+  ws.tasks = arr(src.tasks).map((t) => ({
+    id: idOf('tasks', t), title: str(t.title), date: str(t.date), time: str(t.time),
+    place: str(t.place), caseId: intOrNull(t.caseId), notes: str(t.notes), done: !!t.done,
+  }));
+
+  const fileOf = (f, fromUpload) => {
+    let contentType = str(f.contentType).toLowerCase();
+    let dataBase64 = str(f.dataBase64).replace(/\s/g, '');
+    let sizeBytes = Number.isInteger(f.sizeBytes) ? f.sizeBytes : 0;
+    if (!dataBase64 && f.dataUrl) {
+      const parsed = parseDataUrl(f.dataUrl);
+      if (parsed) ({ contentType, dataBase64, sizeBytes } = parsed);
+    }
+    if (!sizeBytes && dataBase64) {
+      try { sizeBytes = Buffer.from(dataBase64, 'base64').length; } catch { /* 0 */ }
+    }
+    const title = str(f.title) || str(f.name) || str(f.fileName) || 'وثيقة';
+    return {
+      id: idOf('files', f),
+      clientId: intOrNull(f.clientId) || 0,
+      caseId: intOrNull(f.caseId),
+      title,
+      category: str(f.category) || 'وثيقة',
+      contentType: contentType || 'application/octet-stream',
+      fileName: str(f.fileName) || (fromUpload ? str(f.name) : ''),
+      sizeBytes, notes: str(f.notes), dataBase64,
+      createdAt: toMs(f.createdAt) || toMs(f.created_at) || Date.now(),
+    };
+  };
+  ws.files = [
+    ...arr(src.files).map((f) => fileOf(f, false)),
+    ...arr(src.uploads).map((u) => fileOf(u, true)),
+  ];
+  ws.savedDocuments = arr(src.savedDocuments).map((d) => ({
+    id: idOf('savedDocuments', d),
+    clientId: intOrNull(d.clientId), caseId: intOrNull(d.caseId),
+    templateKey: str(d.templateKey), title: str(d.title),
+    fieldsJson: typeof d.fieldsJson === 'string' ? d.fieldsJson : '{}',
+    updatedAt: toMs(d.updatedAt) || Date.now(),
+  }));
+  return { ws, migrated: !isV2 };
+}
+
+async function loadWs(accountId) {
+  const { ws, migrated } = normalizeWs(await store.getWorkspaceRaw(accountId));
+  if (migrated) await store.saveWorkspace(accountId, ws); // الترحيل كيتحفظ عند أول قراءة
+  return ws;
+}
+async function mutateWs(accountId, fn) {
+  const ws = await loadWs(accountId);
+  const result = fn(ws); // إلا رمات خطأ، ما كيتحفظ والو
+  await store.saveWorkspace(accountId, ws);
+  return result;
+}
+
+/* ---------- التحقق من المدخلات (نفس رسائل الأصلي) ---------- */
+function strField(args, key, { min = 0, max = 100000, minMsg, def } = {}) {
+  let v = args[key];
+  if (v === undefined) {
+    if (def !== undefined) return def;
+    v = '';
+  }
+  if (typeof v !== 'string') fail(minMsg || 'بيانات ما صحيحة، عاود المحاولة');
+  v = v.trim();
+  if (v.length < min) fail(minMsg || 'بيانات ما صحيحة، عاود المحاولة');
+  if (v.length > max) fail('شي خانة طويلة بزاف، نقص منها');
+  return v;
+}
+const usernameField = (args) =>
+  strField(args, 'username', {
+    min: 3, max: 30,
+    minMsg: 'اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل',
+  });
+function passwordField(args, key = 'password') {
+  const v = args[key];
+  if (typeof v !== 'string' || v.length < 4) {
+    fail('كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل');
+  }
+  if (v.length > 64) fail('كلمة السر طويلة بزاف');
+  return v;
+}
+function professionField(args) {
+  const v = args.profession === undefined ? 'clerk' : args.profession;
+  if (v !== 'lawyer' && v !== 'clerk') fail('خاص تختار محامي ولا كاتب');
+  return v;
+}
+function enumField(args, key, values, def, msg) {
+  const v = args[key] === undefined ? def : args[key];
+  if (!values.includes(v)) fail(msg || 'بيانات ما صحيحة، عاود المحاولة');
+  return v;
+}
+function idField(args, key, { nullable = false } = {}) {
+  const v = args[key];
+  if (v === undefined || v === null) {
+    if (nullable) return null;
+    fail('بيانات ما صحيحة، عاود المحاولة');
+  }
+  const id = intOrNull(v);
+  if (!id) fail('بيانات ما صحيحة، عاود المحاولة');
+  return id;
+}
+function boolField(args, key, def) {
+  const v = args[key];
+  if (v === undefined) {
+    if (def !== undefined) return def;
+    fail('بيانات ما صحيحة، عاود المحاولة');
+  }
+  if (typeof v === 'boolean') return v;
+  if (v === 0 || v === 1) return !!v;
+  fail('بيانات ما صحيحة، عاود المحاولة');
+}
+function dateField(args, key = 'date') {
+  const v = args[key];
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) fail('خاص التاريخ يكون صحيح');
+  return v;
+}
+function timeField(args, key = 'time') {
+  const v = args[key] === undefined ? '' : args[key];
+  if (typeof v !== 'string' || (v !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v))) {
+    fail('خاص الوقت يكون صحيح');
+  }
+  return v;
+}
+const tokenOf = (args, ctx) => {
+  const t = typeof args.token === 'string' && args.token.length <= 200 ? args.token : '';
+  return t || ctx.cookieToken || '';
+};
+
+/* ---------- حسابات: إنشاء/دخول/صلاحيات ---------- */
+async function createAccount({ name, username, password, profession, role, status, makePrimary }) {
+  const uname = normalizeUsername(username);
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(uname)) {
+    fail('اسم الدخول خاصو يكون حروف وأرقام بلا فراغات، مثال: ahmed.lawyer');
+  }
+  if (await store.byUsername(uname)) fail('هاد اسم الدخول مستعمل، اختار واحد آخر');
+  const account = await store.createAccount({
+    name: name.trim(), username: uname, password_hash: hashPass(password),
+    role: role === 'admin' ? 'مدير' : profession === 'lawyer' ? 'محامي' : 'كاتب',
+    is_admin: role === 'admin', status, profession,
+    is_primary: !!makePrimary,
+    approved_at: status === 'active' ? Date.now() : null,
+  });
+  if (makePrimary) await store.setPrimary(account.id);
+  return account;
+}
+async function requireAccount(args, ctx) {
+  const account = await store.sessionAccount(tokenOf(args, ctx));
+  if (!account) fail('خاص تسجل الدخول بحسابك أولا');
+  return account;
+}
+async function requireAdmin(args, ctx) {
+  const account = await store.sessionAccount(tokenOf(args, ctx));
+  if (!account || !isAdminAccount(account)) fail('هادشي غير للمدير');
+  return account;
+}
+async function getAccountOrFail(id) {
+  const account = await store.byId(id);
+  if (!account) fail('هاد الحساب ما كاينش');
+  return account;
+}
+// عزل كامل: صف حساب آخر = ما كاينش (البيانات أصلاً غير في workspace ديالو).
+const own = (list, id, msg) => {
+  const row = list.find((x) => x.id === id);
+  if (!row) fail(msg);
+  return row;
+};
+const ownClient = (ws, id) => own(ws.clients, id, 'هاد الكليان ما كاينش في حسابك');
+const ownCase = (ws, id) => own(ws.cases, id, 'هاد الملف ما كاينش في حسابك');
+
+function deleteClientFromWs(ws, id) {
+  ownClient(ws, id);
+  const caseIds = new Set(ws.cases.filter((c) => c.clientId === id).map((c) => c.id));
+  ws.sessions = ws.sessions.filter((s) => !caseIds.has(s.caseId));
+  ws.documents = ws.documents.filter((d) => !caseIds.has(d.caseId));
+  ws.tasks = ws.tasks.filter((t) => !caseIds.has(t.caseId));
+  ws.files = ws.files.filter((f) => f.clientId !== id);
+  ws.savedDocuments = ws.savedDocuments.filter((d) => d.clientId !== id);
+  ws.cases = ws.cases.filter((c) => c.clientId !== id);
+  ws.clients = ws.clients.filter((c) => c.id !== id);
+}
+function deleteCaseFromWs(ws, id) {
+  ownCase(ws, id);
+  ws.sessions = ws.sessions.filter((s) => s.caseId !== id);
+  ws.documents = ws.documents.filter((d) => d.caseId !== id);
+  ws.tasks = ws.tasks.filter((t) => t.caseId !== id);
+  // الملفات المصورة والوثائق المحفوظة كتبقى عند الكليان بلا ملف.
+  ws.files.forEach((f) => { if (f.caseId === id) f.caseId = null; });
+  ws.savedDocuments.forEach((d) => { if (d.caseId === id) d.caseId = null; });
+  ws.cases = ws.cases.filter((c) => c.id !== id);
+}
+
+/* ---------- الـactions (28 الأصلية + adminSetPaidUntil) ---------- */
+const actions = {
+  async getAll(args, ctx) {
+    const account = await store.sessionAccount(tokenOf(args, ctx));
+    const isAdmin = !!account && isAdminAccount(account);
+    const all = isAdmin ? await store.listAccounts() : [];
+    const needsSetup = (await store.countAccounts()) === 0;
+    const accounts = all.map(accountOut);
+    const base = {
+      sessionToken: '', needsSetup, isPlatformOwner: false, isAdmin,
+      account: account ? accountOut(account) : null,
+      accounts, legacyUnclaimed: false,
+      pendingCount: accounts.filter((a) => a.status === 'pending').length,
+    };
+    if (!account) {
+      return {
+        ...base, locked: true, clients: [], cases: [], sessions: [],
+        documents: [], tasks: [], files: [], savedDocuments: [],
+      };
+    }
+    const ws = await loadWs(account.id);
+    const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const byDateTime = (a, b) =>
+      a.date < b.date ? -1 : a.date > b.date ? 1 : a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
+    return {
+      ...base, locked: false,
+      clients: [...ws.clients].sort(byName),
+      cases: [...ws.cases].sort((a, b) => a.id - b.id),
+      sessions: [...ws.sessions].sort(byDateTime),
+      documents: [...ws.documents].sort((a, b) => a.id - b.id),
+      tasks: [...ws.tasks].sort(byDateTime),
+      files: [...ws.files].sort((a, b) => a.id - b.id).map((f) => ({
+        id: f.id, clientId: f.clientId, caseId: f.caseId, title: f.title,
+        category: f.category, contentType: f.contentType, fileName: f.fileName,
+        sizeBytes: f.sizeBytes, notes: f.notes,
+        url: `data:${f.contentType};base64,${f.dataBase64}`,
+        createdAt: f.createdAt,
+      })),
+      savedDocuments: [...ws.savedDocuments].sort((a, b) => a.id - b.id),
+    };
+  },
+
+  async setupFirstAdmin(args, ctx) {
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم' });
+    const username = usernameField(args);
+    const password = passwordField(args);
+    const profession = professionField(args);
+    const claimLegacy = boolField(args, 'claimLegacy', false);
+    if ((await store.countAccounts()) > 0) fail('الحسابات بدات صافي، سجل الدخول بحسابك');
+    const account = await createAccount({
+      name, username, password, profession, role: 'admin', status: 'active',
+      makePrimary: claimLegacy,
+    });
+    const token = await store.createSession(account.id);
+    ctx.setCookie(token);
+    return { token };
+  },
+
+  async register(args) {
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والكنية' });
+    const username = usernameField(args);
+    const password = passwordField(args);
+    const profession = professionField(args);
+    await createAccount({ name, username, password, profession, role: 'member', status: 'pending' });
+    return { ok: true };
+  },
+
+  async login(args, ctx) {
+    const username = strField(args, 'username', { min: 1, max: 30, minMsg: 'دخل اسم الدخول' });
+    const password = args.password;
+    if (typeof password !== 'string' || password.length < 1) fail('دخل كلمة السر');
+    if (password.length > 64) fail('كلمة السر طويلة بزاف');
+    const account = await store.byUsername(username);
+    if (!account) fail('اسم الدخول ولا كلمة السر غالطين', 401);
+    const lockedUntil = toMs(account.locked_until);
+    if (lockedUntil && lockedUntil > Date.now()) fail('محاولات كثيرة غالطة، تسنى شوية وعاود');
+    if (!checkPass(password, account.password_hash)) {
+      const failed = (account.failed_attempts || 0) + 1;
+      await store.updateAccount(account.id, {
+        failed_attempts: failed >= MAX_FAILED ? 0 : failed,
+        locked_until: failed >= MAX_FAILED ? Date.now() + LOCKOUT_MS : lockedUntil,
+      });
+      fail('اسم الدخول ولا كلمة السر غالطين', 401);
+    }
+    if (account.status === 'pending') {
+      fail('حسابك باقي كيتسنى موافقة المدير، ملي يوافق غادي تقدر تدخل');
+    }
+    if (account.status === 'disabled') fail('هاد الحساب موقف، هضر مع المدير');
+    await store.updateAccount(account.id, {
+      failed_attempts: 0, locked_until: null, last_login_at: Date.now(),
+    });
+    const token = await store.createSession(account.id);
+    ctx.setCookie(token);
+    return { token };
+  },
+
+  async logout(args, ctx) {
+    await store.deleteSession(tokenOf(args, ctx));
+    ctx.clearCookie();
+    return { ok: true };
+  },
+
+  async changeMyPassword(args, ctx) {
+    const currentPassword = args.currentPassword;
+    if (typeof currentPassword !== 'string' || currentPassword.length < 1) {
+      fail('دخل كلمة السر الحالية');
+    }
+    if (currentPassword.length > 64) fail('كلمة السر طويلة بزاف');
+    const newPassword = passwordField(args, 'newPassword');
+    const token = tokenOf(args, ctx);
+    const account = await store.sessionAccount(token);
+    if (!account) fail('خاص تسجل الدخول بحسابك أولا');
+    if (!checkPass(currentPassword, account.password_hash)) fail('كلمة السر الحالية غالطة');
+    await store.updateAccount(account.id, {
+      password_hash: hashPass(newPassword), failed_attempts: 0, locked_until: null,
+    });
+    await store.deleteAccountSessions(account.id, token); // الأجهزة الأخرى كتخرج
+    return { ok: true };
+  },
+
+  async adminCreateAccount(args, ctx) {
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والكنية' });
+    const username = usernameField(args);
+    const password = passwordField(args);
+    const profession = professionField(args);
+    const role = enumField(args, 'role', ['admin', 'member'], 'member');
+    const claimLegacy = boolField(args, 'claimLegacy', false);
+    const makePrimary = boolField(args, 'makePrimary', false);
+    await requireAdmin(args, ctx);
+    const account = await createAccount({
+      name, username, password, profession, role, status: 'active',
+      makePrimary: claimLegacy || makePrimary,
+    });
+    return { id: account.id };
+  },
+
+  async adminSetAccountStatus(args, ctx) {
+    const accountId = idField(args, 'accountId');
+    const status = enumField(args, 'status', ['active', 'disabled'], undefined);
+    const me = await requireAdmin(args, ctx);
+    const target = await getAccountOrFail(accountId);
+    if (me.id === target.id && status === 'disabled') fail('ما تقدرش توقف حسابك انت');
+    const fields = { status };
+    if (status === 'active' && !toMs(target.approved_at)) fields.approved_at = Date.now();
+    await store.updateAccount(target.id, fields);
+    if (status === 'disabled') await store.deleteAccountSessions(target.id);
+    return { ok: true };
+  },
+
+  async adminResetPassword(args, ctx) {
+    const accountId = idField(args, 'accountId');
+    const newPassword = passwordField(args, 'newPassword');
+    await requireAdmin(args, ctx);
+    const target = await getAccountOrFail(accountId);
+    await store.updateAccount(target.id, {
+      password_hash: hashPass(newPassword), failed_attempts: 0, locked_until: null,
+    });
+    await store.deleteAccountSessions(target.id);
+    return { ok: true };
+  },
+
+  async adminDeleteAccount(args, ctx) {
+    const accountId = idField(args, 'accountId');
+    const me = await requireAdmin(args, ctx);
+    const target = await getAccountOrFail(accountId);
+    if (me.id === target.id) fail('ما تقدرش تحيد حسابك انت');
+    await store.deleteAccount(target.id);
+    return { ok: true };
+  },
+
+  async adminClaimLegacy(args, ctx) {
+    const accountId = idField(args, 'accountId');
+    await requireAdmin(args, ctx);
+    const target = await getAccountOrFail(accountId);
+    if (target.status !== 'active') fail('خاص الحساب يكون مفعل أولا');
+    await store.setPrimary(target.id); // ما كاينة خدمة قديمة بلا حساب هنا
+    return { ok: true };
+  },
+
+  async adminSetPrimary(args, ctx) {
+    const accountId = idField(args, 'accountId');
+    await requireAdmin(args, ctx);
+    const target = await getAccountOrFail(accountId);
+    await store.setPrimary(target.id);
+    return { ok: true };
+  },
+
+  async adminSetPaidUntil(args, ctx) {
+    const accountId = idField(args, 'accountId');
+    let paidUntil = args.paidUntil;
+    if (typeof paidUntil === 'string' && /^\d+$/.test(paidUntil)) paidUntil = Number(paidUntil);
+    if (paidUntil !== null && !(typeof paidUntil === 'number' && Number.isFinite(paidUntil) && paidUntil > 0)) {
+      fail('خاص تاريخ الخلاص يكون صحيح');
+    }
+    await requireAdmin(args, ctx);
+    const target = await getAccountOrFail(accountId);
+    await store.updateAccount(target.id, { paid_until: paidUntil });
+    return { ok: true };
+  },
+
+  async saveClient(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      name: strField(args, 'name', { max: 120, def: '' }),
+      firstName: strField(args, 'firstName', { max: 60, def: '' }),
+      lastName: strField(args, 'lastName', { max: 60, def: '' }),
+      phone: strField(args, 'phone', { max: 30, def: '' }),
+      cin: strField(args, 'cin', { max: 30, def: '' }),
+      address: strField(args, 'address', { max: 200, def: '' }),
+      notes: strField(args, 'notes', { max: 1000, def: '' }),
+    };
+    const account = await requireAccount(args, ctx);
+    const composed = [values.firstName, values.lastName].filter(Boolean).join(' ').trim();
+    values.name = composed || values.name;
+    if (!values.name) fail('خاص اسم الكليان');
+    return mutateWs(account.id, (ws) => {
+      if (id) { Object.assign(ownClient(ws, id), values); return { id }; }
+      const newId = ws.nextIds.clients++;
+      ws.clients.push({ id: newId, ...values });
+      return { id: newId };
+    });
+  },
+
+  async deleteClient(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => { deleteClientFromWs(ws, id); return { ok: true }; });
+  },
+
+  async saveCase(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      clientId: idField(args, 'clientId'),
+      subject: strField(args, 'subject', { min: 1, max: 200, minMsg: 'خاص موضوع القضية' }),
+      caseNumber: strField(args, 'caseNumber', { max: 60, def: '' }),
+      court: strField(args, 'court', { max: 120, def: '' }),
+      opponent: strField(args, 'opponent', { max: 120, def: '' }),
+      caseType: strField(args, 'caseType', { max: 40, def: 'مدني' }),
+      status: enumField(args, 'status', ['open', 'judged', 'closed'], 'open', 'حالة الملف ما صحيحة'),
+      notes: strField(args, 'notes', { max: 2000, def: '' }),
+    };
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      ownClient(ws, values.clientId);
+      if (id) { Object.assign(ownCase(ws, id), values); return { id }; }
+      const newId = ws.nextIds.cases++;
+      ws.cases.push({ id: newId, ...values });
+      return { id: newId };
+    });
+  },
+
+  async deleteCase(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
+  },
+
+  async saveSession(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      caseId: idField(args, 'caseId'),
+      date: dateField(args),
+      time: timeField(args),
+      courtroom: strField(args, 'courtroom', { max: 60, def: '' }),
+      result: strField(args, 'result', { max: 1000, def: '' }),
+      done: boolField(args, 'done', false),
+    };
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      ownCase(ws, values.caseId);
+      if (id) {
+        Object.assign(own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك'), values);
+        return { id };
+      }
+      const newId = ws.nextIds.sessions++;
+      ws.sessions.push({ id: newId, ...values });
+      return { id: newId };
+    });
+  },
+
+  async deleteSession(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك');
+      ws.sessions = ws.sessions.filter((s) => s.id !== id);
+      return { ok: true };
+    });
+  },
+
+  async saveDocument(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      caseId: idField(args, 'caseId'),
+      name: strField(args, 'name', { min: 1, max: 160, minMsg: 'خاص اسم الوثيقة' }),
+      status: enumField(args, 'status', ['missing', 'received', 'filed'], 'missing', 'حالة الوثيقة ما صحيحة'),
+      notes: strField(args, 'notes', { max: 500, def: '' }),
+    };
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      ownCase(ws, values.caseId);
+      if (id) {
+        Object.assign(own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك'), values);
+        return { id };
+      }
+      const newId = ws.nextIds.documents++;
+      ws.documents.push({ id: newId, ...values });
+      return { id: newId };
+    });
+  },
+
+  async deleteDocument(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك');
+      ws.documents = ws.documents.filter((d) => d.id !== id);
+      return { ok: true };
+    });
+  },
+
+  async saveTask(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      title: strField(args, 'title', { min: 1, max: 200, minMsg: 'خاص شنو غادي تدير' }),
+      date: dateField(args),
+      time: timeField(args),
+      place: strField(args, 'place', { max: 120, def: '' }),
+      caseId: idField(args, 'caseId', { nullable: true }),
+      notes: strField(args, 'notes', { max: 1000, def: '' }),
+      done: boolField(args, 'done', false),
+    };
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      if (values.caseId) ownCase(ws, values.caseId);
+      if (id) {
+        Object.assign(own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك'), values);
+        return { id };
+      }
+      const newId = ws.nextIds.tasks++;
+      ws.tasks.push({ id: newId, ...values });
+      return { id: newId };
+    });
+  },
+
+  async toggleTask(args, ctx) {
+    const id = idField(args, 'id');
+    const done = boolField(args, 'done');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك').done = done;
+      return { ok: true };
+    });
+  },
+
+  async deleteTask(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+      ws.tasks = ws.tasks.filter((t) => t.id !== id);
+      return { ok: true };
+    });
+  },
+
+  async uploadClientFile(args, ctx) {
+    const p = {
+      clientId: idField(args, 'clientId', { nullable: true }),
+      newClientFirstName: strField(args, 'newClientFirstName', { max: 60, def: '' }),
+      newClientLastName: strField(args, 'newClientLastName', { max: 60, def: '' }),
+      newClientPhone: strField(args, 'newClientPhone', { max: 30, def: '' }),
+      newClientCin: strField(args, 'newClientCin', { max: 30, def: '' }),
+      caseId: idField(args, 'caseId', { nullable: true }),
+      newCaseSubject: strField(args, 'newCaseSubject', { max: 200, def: '' }),
+      newCaseCourt: strField(args, 'newCaseCourt', { max: 120, def: '' }),
+      title: strField(args, 'title', { max: 160, def: '' }),
+      category: strField(args, 'category', { max: 60, def: 'وثيقة' }),
+      notes: strField(args, 'notes', { max: 1000, def: '' }),
+      fileName: strField(args, 'fileName', { max: 200, def: '' }),
+      mimeType: strField(args, 'mimeType', { max: 80, def: '' }).toLowerCase(),
+    };
+    const dataBase64Raw = args.dataBase64;
+    if (typeof dataBase64Raw !== 'string' || dataBase64Raw.length < 1) fail('الملف خاوي، عاود صيفطو');
+    if (dataBase64Raw.length > 15_000_000) fail('الملف كبير بزاف، صغرو ولا قسمو على صفحات');
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+    if (!allowed.includes(p.mimeType)) fail('هاد النوع ما مدعومش: صيفط صورة (JPG/PNG) ولا PDF');
+    const dataBase64 = dataBase64Raw.replace(/\s/g, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64)) fail('الملف ما وصلش مزيان، عاود صيفطو');
+    const bytes = Buffer.from(dataBase64, 'base64');
+    if (bytes.length === 0) fail('الملف خاوي، عاود صيفطو');
+    if (bytes.length > MAX_FILE_BYTES) fail('الملف كبير بزاف، صغرو ولا قسمو على صفحات');
+
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      let clientId = p.clientId;
+      if (clientId) {
+        ownClient(ws, clientId);
+      } else {
+        const name = [p.newClientFirstName, p.newClientLastName].filter(Boolean).join(' ').trim();
+        if (!name) fail('خاص تختار الكليان ولا تكتب الاسم والكنية ديالو');
+        clientId = ws.nextIds.clients++;
+        ws.clients.push({
+          id: clientId, name, firstName: p.newClientFirstName, lastName: p.newClientLastName,
+          phone: p.newClientPhone, cin: p.newClientCin, address: '', notes: '',
+        });
+      }
+      let caseId = p.caseId;
+      if (caseId) {
+        if (ownCase(ws, caseId).clientId !== clientId) fail('هاد القضية ما ديال هاد الكليان');
+      } else if (p.newCaseSubject) {
+        caseId = ws.nextIds.cases++;
+        ws.cases.push({
+          id: caseId, clientId, subject: p.newCaseSubject, caseNumber: '',
+          court: p.newCaseCourt, opponent: '', caseType: 'مدني', status: 'open', notes: '',
+        });
+      }
+      const id = ws.nextIds.files++;
+      ws.files.push({
+        id, clientId, caseId,
+        title: p.title || p.category || 'وثيقة',
+        category: p.category || 'وثيقة',
+        contentType: p.mimeType, fileName: p.fileName, sizeBytes: bytes.length,
+        notes: p.notes, dataBase64, createdAt: Date.now(),
+      });
+      return { id, clientId, caseId };
+    });
+  },
+
+  async updateClientFile(args, ctx) {
+    const id = idField(args, 'id');
+    const values = {
+      clientId: idField(args, 'clientId'),
+      caseId: idField(args, 'caseId', { nullable: true }),
+      title: strField(args, 'title', { min: 1, max: 160, minMsg: 'خاص عنوان الوثيقة' }),
+      category: strField(args, 'category', { max: 60, def: 'وثيقة' }) || 'وثيقة',
+      notes: strField(args, 'notes', { max: 1000, def: '' }),
+    };
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      const file = own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
+      ownClient(ws, values.clientId);
+      if (values.caseId && ownCase(ws, values.caseId).clientId !== values.clientId) {
+        fail('هاد القضية ما ديال هاد الكليان');
+      }
+      Object.assign(file, values);
+      return { ok: true };
+    });
+  },
+
+  async deleteClientFile(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
+      ws.files = ws.files.filter((f) => f.id !== id);
+      return { ok: true };
+    });
+  },
+
+  async saveFilledDocument(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      clientId: idField(args, 'clientId', { nullable: true }),
+      caseId: idField(args, 'caseId', { nullable: true }),
+      templateKey: strField(args, 'templateKey', { min: 1, max: 60, minMsg: 'خاص نوع الوثيقة' }),
+      title: strField(args, 'title', { min: 1, max: 200, minMsg: 'خاص عنوان الوثيقة' }),
+      fieldsJson: typeof args.fieldsJson === 'string' ? args.fieldsJson : '{}',
+    };
+    if (args.fieldsJson !== undefined && typeof args.fieldsJson !== 'string') {
+      fail('بيانات الوثيقة ما صحيحةش، عاود عمرها');
+    }
+    if (values.fieldsJson.length > 60_000) fail('بيانات الوثيقة كبيرة بزاف');
+    try {
+      const parsed = JSON.parse(values.fieldsJson);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad');
+    } catch { fail('بيانات الوثيقة ما صحيحةش، عاود عمرها'); }
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      if (values.clientId) ownClient(ws, values.clientId);
+      if (values.caseId) ownCase(ws, values.caseId);
+      const withTime = { ...values, updatedAt: Date.now() };
+      if (id) {
+        Object.assign(own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك'), withTime);
+        return { id };
+      }
+      const newId = ws.nextIds.savedDocuments++;
+      ws.savedDocuments.push({ id: newId, ...withTime });
+      return { id: newId };
+    });
+  },
+
+  async deleteFilledDocument(args, ctx) {
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك');
+      ws.savedDocuments = ws.savedDocuments.filter((d) => d.id !== id);
+      return { ok: true };
+    });
+  },
+};
+
+/* ---------- HTTP helpers ---------- */
 function send(res, code, obj) {
   res.statusCode = code;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -176,136 +1153,349 @@ function send(res, code, obj) {
 }
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
+  if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) {
+    try { return Promise.resolve(req.body.length ? JSON.parse(req.body.toString('utf8')) : {}); }
+    catch { return Promise.reject(new ApiError('بيانات ما صحيحة، عاود المحاولة')); }
+  }
   return new Promise((resolve, reject) => {
-    let size = 0; const chunks = [];
-    req.on('data', (c) => { size += c.length; if (size > 8 * 1024 * 1024) { reject(new Error('too big')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('bad json')); } });
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new ApiError('الملف كبير بزاف، صغرو ولا قسمو على صفحات', 413));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch { reject(new ApiError('بيانات ما صحيحة، عاود المحاولة')); }
+    });
     req.on('error', reject);
   });
 }
-const cookieToken = (req) => {
+const cookieTokenOf = (req) => {
   const m = /(?:^|;\s*)session=([^;]+)/.exec(req.headers.cookie || '');
-  return m ? m[1] : null;
+  if (m) { try { return decodeURIComponent(m[1]); } catch { return m[1]; } }
+  const auth = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
+  return auth ? auth[1].trim() : '';
 };
-async function currentUser(req) {
-  const t = cookieToken(req);
-  if (!t) return null;
-  const u = await store.sessionAccount(t);
-  return u && u.status === 'active' ? u : null;
+function makeCtx(req, res) {
+  const secure = process.env.NODE_ENV === 'production' ||
+    req.headers['x-forwarded-proto'] === 'https';
+  return {
+    cookieToken: cookieTokenOf(req),
+    setCookie(token) {
+      res.setHeader('Set-Cookie',
+        `session=${token}; HttpOnly; Path=/; Max-Age=${60 * 60 * 24 * 365}; SameSite=Lax${secure ? '; Secure' : ''}`);
+    },
+    clearCookie() {
+      res.setHeader('Set-Cookie', `session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secure ? '; Secure' : ''}`);
+    },
+  };
 }
-async function startSession(res, accountId) {
-  const token = await store.createSession(accountId);
-  res.setHeader('Set-Cookie',
-    `session=${token}; HttpOnly; Path=/; Max-Age=${60 * 60 * 24 * 365}; SameSite=Lax${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+
+/* ---------- endpoints القديمة (توافق مع public/app.js الحالي) ---------- */
+async function legacyCurrentUser(req) {
+  return store.sessionAccount(cookieTokenOf(req));
+}
+const legacyCaseOut = (ws, c) => ({
+  id: c.id, clientId: c.clientId, number: c.caseNumber, courtType: '', court: c.court,
+  sessions: ws.sessions.filter((s) => s.caseId === c.id).map((s) => s.date).sort(),
+  checklist: ws.documents.filter((d) => d.caseId === c.id)
+    .map((d) => ({ label: d.name, done: d.status !== 'missing' })),
+  notes: c.notes,
+});
+function legacySyncCaseChildren(ws, caseId, body) {
+  if (Array.isArray(body.sessions)) {
+    ws.sessions = ws.sessions.filter((s) => s.caseId !== caseId);
+    for (const date of body.sessions) {
+      if (typeof date === 'string' && date) {
+        ws.sessions.push({
+          id: ws.nextIds.sessions++, caseId, date, time: '', courtroom: '', result: '', done: false,
+        });
+      }
+    }
+  }
+  if (Array.isArray(body.checklist)) {
+    ws.documents = ws.documents.filter((d) => d.caseId !== caseId);
+    for (const x of body.checklist) {
+      const name = str(x && (x.label || x.name));
+      if (name) {
+        ws.documents.push({
+          id: ws.nextIds.documents++, caseId, name,
+          status: x.done ? 'received' : 'missing', notes: '',
+        });
+      }
+    }
+  }
+}
+
+async function handleLegacy(req, res, p) {
+  const ctx = makeCtx(req, res);
+  if (p === '/api/state' && req.method === 'GET') {
+    const u = await legacyCurrentUser(req);
+    return send(res, 200, {
+      hasAdmin: await store.hasAdmin(),
+      needsSetup: (await store.countAccounts()) === 0,
+      me: u ? publicUser(u) : null,
+    });
+  }
+  if (p === '/api/setup' && req.method === 'POST') {
+    if (await store.hasAdmin()) return send(res, 403, { error: 'المدير تصايب من قبل' });
+    const b = await readBody(req);
+    if (!b.name || !b.username || !b.password || String(b.password).length < 6) {
+      return send(res, 400, { error: 'عمر الاسم واسم الدخول وكلمة سر من 6 حروف على الأقل' });
+    }
+    const acc = await createAccount({
+      name: String(b.name), username: String(b.username), password: String(b.password),
+      profession: 'clerk', role: 'admin', status: 'active',
+    });
+    ctx.setCookie(await store.createSession(acc.id));
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/register' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!b.name || !b.username || !b.password || String(b.password).length < 6) {
+      return send(res, 400, { error: 'عمر كلشي وكلمة سر من 6 حروف على الأقل' });
+    }
+    if (await store.byUsername(String(b.username))) {
+      return send(res, 409, { error: 'اسم الدخول مستعمل' });
+    }
+    await createAccount({
+      name: String(b.name), username: String(b.username), password: String(b.password),
+      profession: b.role === 'محامي' || b.profession === 'lawyer' ? 'lawyer' : 'clerk',
+      role: 'member', status: 'pending',
+    });
+    return send(res, 200, { ok: true, message: 'تسجل الطلب، تسنى موافقة المدير' });
+  }
+  if (p === '/api/login' && req.method === 'POST') {
+    const b = await readBody(req);
+    const u = await store.byUsername(String(b.username || ''));
+    if (!u) return send(res, 401, { error: 'اسم الدخول ولا كلمة السر غلط' });
+    const lockedUntil = toMs(u.locked_until);
+    if (lockedUntil && lockedUntil > Date.now()) {
+      return send(res, 429, { error: 'محاولات كثيرة غالطة، تسنى شوية وعاود' });
+    }
+    if (!checkPass(String(b.password || ''), u.password_hash)) {
+      const failed = (u.failed_attempts || 0) + 1;
+      await store.updateAccount(u.id, {
+        failed_attempts: failed >= MAX_FAILED ? 0 : failed,
+        locked_until: failed >= MAX_FAILED ? Date.now() + LOCKOUT_MS : lockedUntil,
+      });
+      return send(res, 401, { error: 'اسم الدخول ولا كلمة السر غلط' });
+    }
+    if (u.status === 'pending') return send(res, 403, { error: 'الحساب باقي كيتسنى موافقة المدير' });
+    if (u.status === 'disabled') return send(res, 403, { error: 'الحساب محبوس، تواصل مع المدير' });
+    await store.updateAccount(u.id, {
+      failed_attempts: 0, locked_until: null, last_login_at: Date.now(),
+    });
+    ctx.setCookie(await store.createSession(u.id));
+    return send(res, 200, { ok: true, me: publicUser(u) });
+  }
+  if (p === '/api/logout' && req.method === 'POST') {
+    await store.deleteSession(ctx.cookieToken);
+    ctx.clearCookie();
+    return send(res, 200, { ok: true });
+  }
+
+  const me = await legacyCurrentUser(req);
+  if (!me) return send(res, 401, { error: 'خاصك تدخل' });
+
+  if (p === '/api/admin/users' && req.method === 'GET') {
+    if (!isAdminAccount(me)) return send(res, 403, { error: 'غير المدير' });
+    const users = (await store.listAccounts()).map((u) => ({
+      id: u.id, name: u.name, username: u.username, role: arabicRoleOf(u),
+      is_admin: isAdminAccount(u), status: u.status, created_at: u.created_at,
+    }));
+    return send(res, 200, { users });
+  }
+  const adminAction = /^\/api\/admin\/users\/(\d+)\/(approve|disable|enable|delete|reset)$/.exec(p);
+  if (adminAction && req.method === 'POST') {
+    if (!isAdminAccount(me)) return send(res, 403, { error: 'غير المدير' });
+    const id = Number(adminAction[1]);
+    const action = adminAction[2];
+    const target = await store.byId(id);
+    if (!target) return send(res, 404, { error: 'ما كاينش' });
+    if (isAdminAccount(target) && action !== 'reset') {
+      return send(res, 403, { error: 'حساب المدير ما كيتبدلش من هنا' });
+    }
+    if (action === 'approve' || action === 'enable') {
+      const fields = { status: 'active' };
+      if (!toMs(target.approved_at)) fields.approved_at = Date.now();
+      await store.updateAccount(id, fields);
+    }
+    if (action === 'disable') {
+      await store.updateAccount(id, { status: 'disabled' });
+      await store.deleteAccountSessions(id);
+    }
+    if (action === 'delete') await store.deleteAccount(id);
+    if (action === 'reset') {
+      const b = await readBody(req);
+      if (!b.password || String(b.password).length < 6) {
+        return send(res, 400, { error: 'كلمة سر جديدة من 6 حروف على الأقل' });
+      }
+      await store.updateAccount(id, {
+        password_hash: hashPass(String(b.password)), failed_attempts: 0, locked_until: null,
+      });
+      await store.deleteAccountSessions(id);
+    }
+    return send(res, 200, { ok: true });
+  }
+
+  const rec = /^\/api\/(clients|cases|tasks|uploads)(?:\/(\d+))?$/.exec(p);
+  if (rec) {
+    const kind = rec[1];
+    const id = rec[2] ? Number(rec[2]) : null;
+    if (req.method === 'GET' && !id) {
+      const ws = await loadWs(me.id);
+      let items;
+      if (kind === 'clients') {
+        items = ws.clients.map((c) => ({
+          id: c.id, name: c.name, phone: c.phone, notes: c.notes,
+          firstName: c.firstName, lastName: c.lastName, cin: c.cin, address: c.address,
+        }));
+      } else if (kind === 'cases') items = ws.cases.map((c) => legacyCaseOut(ws, c));
+      else if (kind === 'tasks') {
+        items = ws.tasks.map((t) => ({ id: t.id, title: t.title, date: t.date, done: t.done }));
+      } else {
+        items = ws.files.map((f) => ({
+          id: f.id, clientId: f.clientId, name: f.fileName || f.title,
+          dataUrl: `data:${f.contentType};base64,${f.dataBase64}`,
+        }));
+      }
+      return send(res, 200, { items: items.sort((a, b) => b.id - a.id) });
+    }
+    if ((req.method === 'POST' && !id) || (req.method === 'PUT' && id)) {
+      const b = await readBody(req);
+      if (kind === 'uploads' && b.dataUrl && String(b.dataUrl).length > 6 * 1024 * 1024) {
+        return send(res, 413, { error: 'الصورة كبيرة بزاف' });
+      }
+      const result = await mutateWs(me.id, (ws) => {
+        if (kind === 'clients') {
+          if (id) {
+            const c = ws.clients.find((x) => x.id === id);
+            if (!c) return null;
+            for (const k of ['name', 'phone', 'notes', 'firstName', 'lastName', 'cin', 'address']) {
+              if (b[k] !== undefined) c[k] = str(b[k]);
+            }
+            return { ok: true };
+          }
+          const newId = ws.nextIds.clients++;
+          ws.clients.push({
+            id: newId, name: str(b.name), firstName: str(b.firstName), lastName: str(b.lastName),
+            phone: str(b.phone), cin: str(b.cin), address: str(b.address), notes: str(b.notes),
+          });
+          return { ok: true, id: newId };
+        }
+        if (kind === 'cases') {
+          const court = b.courtType && b.court && !str(b.court).includes(str(b.courtType))
+            ? `المحكمة ${str(b.courtType)} بـ${str(b.court)}` : str(b.court) || str(b.courtType);
+          if (id) {
+            const c = ws.cases.find((x) => x.id === id);
+            if (!c) return null;
+            if (b.clientId !== undefined) c.clientId = intOrNull(b.clientId) || c.clientId;
+            if (b.number !== undefined) c.caseNumber = str(b.number);
+            if (b.court !== undefined || b.courtType !== undefined) c.court = court;
+            if (b.notes !== undefined) c.notes = str(b.notes);
+            if (!c.subject && c.caseNumber) c.subject = `ملف ${c.caseNumber}`;
+            legacySyncCaseChildren(ws, id, b);
+            return { ok: true };
+          }
+          const newId = ws.nextIds.cases++;
+          ws.cases.push({
+            id: newId, clientId: intOrNull(b.clientId) || 0,
+            subject: str(b.number) ? `ملف ${str(b.number)}` : '',
+            caseNumber: str(b.number), court, opponent: '', caseType: 'مدني',
+            status: 'open', notes: str(b.notes),
+          });
+          legacySyncCaseChildren(ws, newId, b);
+          return { ok: true, id: newId };
+        }
+        if (kind === 'tasks') {
+          if (id) {
+            const t = ws.tasks.find((x) => x.id === id);
+            if (!t) return null;
+            if (b.title !== undefined) t.title = str(b.title);
+            if (b.date !== undefined) t.date = str(b.date);
+            if (b.done !== undefined) t.done = !!b.done;
+            return { ok: true };
+          }
+          const newId = ws.nextIds.tasks++;
+          ws.tasks.push({
+            id: newId, title: str(b.title), date: str(b.date), time: '', place: '',
+            caseId: null, notes: '', done: !!b.done,
+          });
+          return { ok: true, id: newId };
+        }
+        // uploads
+        const parsed = b.dataUrl ? parseDataUrl(b.dataUrl) : null;
+        if (id) {
+          const f = ws.files.find((x) => x.id === id);
+          if (!f) return null;
+          if (b.clientId !== undefined) f.clientId = intOrNull(b.clientId) || f.clientId;
+          if (b.name !== undefined) { f.title = str(b.name); f.fileName = str(b.name); }
+          if (parsed) Object.assign(f, parsed);
+          return { ok: true };
+        }
+        const newId = ws.nextIds.files++;
+        ws.files.push({
+          id: newId, clientId: intOrNull(b.clientId) || 0, caseId: null,
+          title: str(b.name) || 'وثيقة', category: 'وثيقة',
+          contentType: parsed ? parsed.contentType : 'application/octet-stream',
+          fileName: str(b.name), sizeBytes: parsed ? parsed.sizeBytes : 0,
+          notes: '', dataBase64: parsed ? parsed.dataBase64 : '', createdAt: Date.now(),
+        });
+        return { ok: true, id: newId };
+      });
+      if (!result) return send(res, 404, { error: 'ما كاينش' });
+      return send(res, 200, result);
+    }
+    if (req.method === 'DELETE' && id) {
+      const done = await mutateWs(me.id, (ws) => {
+        try {
+          if (kind === 'clients') deleteClientFromWs(ws, id);
+          else if (kind === 'cases') deleteCaseFromWs(ws, id);
+          else if (kind === 'tasks') {
+            if (!ws.tasks.some((t) => t.id === id)) return false;
+            ws.tasks = ws.tasks.filter((t) => t.id !== id);
+          } else {
+            if (!ws.files.some((f) => f.id === id)) return false;
+            ws.files = ws.files.filter((f) => f.id !== id);
+          }
+          return true;
+        } catch { return false; }
+      });
+      if (!done) return send(res, 404, { error: 'ما كاينش' });
+      return send(res, 200, { ok: true });
+    }
+  }
+  return send(res, 404, { error: 'not found' });
 }
 
 module.exports = async (req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   try {
-    if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) {
+    if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL &&
+        !process.env.LOCAL_DATA_FILE) {
       return send(res, 500, { error: 'DATABASE_URL ما مضبوطاش في إعدادات الاستضافة' });
     }
     await ensureTables();
-
-    if (p === '/api/state' && req.method === 'GET') {
-      const u = await currentUser(req);
-      return send(res, 200, { hasAdmin: await store.hasAdmin(), me: u ? publicUser(u) : null });
-    }
-    if (p === '/api/setup' && req.method === 'POST') {
-      if (await store.hasAdmin()) return send(res, 403, { error: 'المدير تصايب من قبل' });
-      const b = await readBody(req);
-      if (!b.name || !b.username || !b.password || b.password.length < 6)
-        return send(res, 400, { error: 'عمر الاسم واسم الدخول وكلمة سر من 6 حروف على الأقل' });
-      const acc = await store.createAccount({ name: b.name.trim(), username: b.username.trim().toLowerCase(), password: b.password, role: 'مدير', is_admin: true, status: 'active' });
-      await startSession(res, acc.id);
-      return send(res, 200, { ok: true });
-    }
-    if (p === '/api/register' && req.method === 'POST') {
-      const b = await readBody(req);
-      if (!b.name || !b.username || !b.password || b.password.length < 6)
-        return send(res, 400, { error: 'عمر كلشي وكلمة سر من 6 حروف على الأقل' });
-      if (await store.byUsername(b.username.trim().toLowerCase()))
-        return send(res, 409, { error: 'اسم الدخول مستعمل' });
-      await store.createAccount({ name: b.name.trim(), username: b.username.trim().toLowerCase(), password: b.password, role: b.role === 'محامي' ? 'محامي' : 'كاتب', is_admin: false, status: 'pending' });
-      return send(res, 200, { ok: true, message: 'تسجل الطلب، تسنى موافقة المدير' });
-    }
-    if (p === '/api/login' && req.method === 'POST') {
-      const b = await readBody(req);
-      const u = await store.byUsername(String(b.username || '').trim().toLowerCase());
-      if (!u || !checkPass(String(b.password || ''), u.password_hash))
-        return send(res, 401, { error: 'اسم الدخول ولا كلمة السر غلط' });
-      if (u.status === 'pending') return send(res, 403, { error: 'الحساب باقي كيتسنى موافقة المدير' });
-      if (u.status === 'disabled') return send(res, 403, { error: 'الحساب محبوس، تواصل مع المدير' });
-      await startSession(res, u.id);
-      return send(res, 200, { ok: true, me: publicUser(u) });
-    }
-    if (p === '/api/logout' && req.method === 'POST') {
-      const t = cookieToken(req);
-      if (t) await store.deleteSession(t);
-      res.setHeader('Set-Cookie', 'session=; HttpOnly; Path=/; Max-Age=0');
-      return send(res, 200, { ok: true });
-    }
-
-    const me = await currentUser(req);
-    if (!me) return send(res, 401, { error: 'خاصك تدخل' });
-
-    if (p === '/api/admin/users' && req.method === 'GET') {
-      if (!me.is_admin) return send(res, 403, { error: 'غير المدير' });
-      return send(res, 200, { users: await store.listAccounts() });
-    }
-    const adminAction = /^\/api\/admin\/users\/(\d+)\/(approve|disable|enable|delete|reset)$/.exec(p);
-    if (adminAction && req.method === 'POST') {
-      if (!me.is_admin) return send(res, 403, { error: 'غير المدير' });
-      const id = Number(adminAction[1]), action = adminAction[2];
-      const target = await store.byId(id);
-      if (!target) return send(res, 404, { error: 'ما كاينش' });
-      if (target.is_admin && action !== 'reset') return send(res, 403, { error: 'حساب المدير ما كيتبدلش من هنا' });
-      if (action === 'approve' || action === 'enable') await store.setStatus(id, 'active');
-      if (action === 'disable') { await store.setStatus(id, 'disabled'); await store.deleteAccountSessions(id); }
-      if (action === 'delete') await store.deleteAccount(id);
-      if (action === 'reset') {
-        const b = await readBody(req);
-        if (!b.password || b.password.length < 6) return send(res, 400, { error: 'كلمة سر جديدة من 6 حروف على الأقل' });
-        await store.setPassword(id, b.password);
-        await store.deleteAccountSessions(id);
+    if (p === '/api/actions') {
+      if (req.method !== 'POST') return send(res, 405, { error: 'not found' });
+      const body = await readBody(req);
+      const action = body && typeof body.action === 'string' ? body.action : '';
+      const args = body && body.args && typeof body.args === 'object' && !Array.isArray(body.args)
+        ? body.args : {};
+      if (!Object.prototype.hasOwnProperty.call(actions, action)) {
+        return send(res, 400, { error: 'هاد العملية ما كايناش' });
       }
-      return send(res, 200, { ok: true });
+      const result = await actions[action](args, makeCtx(req, res));
+      return send(res, 200, result);
     }
-
-    // Records CRUD — معزولة لكل حساب داخل workspace ديالو
-    const rec = /^\/api\/(clients|cases|tasks|uploads)(?:\/(\d+))?$/.exec(p);
-    if (rec && KINDS.includes(rec[1])) {
-      const kind = rec[1], id = rec[2] ? Number(rec[2]) : null;
-      const ws = await store.getWorkspace(me.id);
-      if (req.method === 'GET' && !id) {
-        return send(res, 200, { items: [...ws[kind]].sort((a, b) => b.id - a.id) });
-      }
-      if (req.method === 'POST' && !id) {
-        const b = await readBody(req);
-        if (kind === 'uploads' && b.dataUrl && b.dataUrl.length > 6 * 1024 * 1024)
-          return send(res, 413, { error: 'الصورة كبيرة بزاف' });
-        const item = { id: ws.nextId++, ...b };
-        ws[kind].push(item);
-        await store.saveWorkspace(me.id, ws);
-        return send(res, 200, { ok: true, id: item.id });
-      }
-      if (req.method === 'PUT' && id) {
-        const i = ws[kind].findIndex(x => x.id === id);
-        if (i < 0) return send(res, 404, { error: 'ما كاينش' });
-        ws[kind][i] = { id, ...(await readBody(req)) };
-        await store.saveWorkspace(me.id, ws);
-        return send(res, 200, { ok: true });
-      }
-      if (req.method === 'DELETE' && id) {
-        const before = ws[kind].length;
-        ws[kind] = ws[kind].filter(x => x.id !== id);
-        if (ws[kind].length === before) return send(res, 404, { error: 'ما كاينش' });
-        await store.saveWorkspace(me.id, ws);
-        return send(res, 200, { ok: true });
-      }
-    }
-    return send(res, 404, { error: 'not found' });
+    return await handleLegacy(req, res, p);
   } catch (e) {
+    if (e instanceof ApiError) return send(res, e.status, { error: e.message });
     console.error(e);
     return send(res, 500, { error: 'وقع مشكل في السيرفر' });
   }
