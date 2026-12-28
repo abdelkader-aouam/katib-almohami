@@ -1,0 +1,13 @@
+{
+  "name": "كاتب المحامي",
+  "short_name": "كاتب المحامي",
+  "start_url": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#1b3a5c",
+  "theme_color": "#1b3a5c",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
