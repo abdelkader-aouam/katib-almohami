@@ -115,6 +115,12 @@ async function ensureTables() {
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ`;
+      // روابط الكليان الخاصة: غير hash ديال token كيتخزن هنا للبحث السريع.
+      await q`CREATE TABLE IF NOT EXISTS case_shares(
+        token_hash TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        case_id INTEGER NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now())`;
     })().catch((e) => { tablesReady = null; throw e; });
   }
   await tablesReady;
@@ -130,6 +136,7 @@ function localLoad() {
   if (!Array.isArray(db.accounts)) db.accounts = [];
   if (!Array.isArray(db.sessions)) db.sessions = [];
   if (!db.workspaces || typeof db.workspaces !== 'object') db.workspaces = {};
+  if (!Array.isArray(db.caseShares)) db.caseShares = [];
   if (!db.nextAccountId) {
     db.nextAccountId = db.accounts.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1;
   }
@@ -257,6 +264,7 @@ const store = {
     const db = localLoad();
     db.accounts = db.accounts.filter((a) => a.id !== id);
     db.sessions = db.sessions.filter((s) => s.account_id !== id);
+    db.caseShares = db.caseShares.filter((x) => x.account_id !== id);
     delete db.workspaces[id];
     localSave(db);
   },
@@ -335,14 +343,56 @@ const store = {
     db.workspaces[accountId] = data;
     localSave(db);
   },
+  async setCaseShare(tokenHash, accountId, caseId) {
+    const q = getSql();
+    if (q) {
+      await q`DELETE FROM case_shares WHERE account_id=${accountId} AND case_id=${caseId}`;
+      await q`INSERT INTO case_shares(token_hash,account_id,case_id) VALUES(${tokenHash},${accountId},${caseId})`;
+      return;
+    }
+    const db = localLoad();
+    db.caseShares = db.caseShares.filter((x) => !(x.account_id === accountId && x.case_id === caseId));
+    db.caseShares.push({ token_hash: tokenHash, account_id: accountId, case_id: caseId, created_at: new Date().toISOString() });
+    localSave(db);
+  },
+  async deleteCaseShares(accountId, caseIds) {
+    const ids = caseIds === null ? null : new Set(caseIds);
+    const q = getSql();
+    if (q) {
+      if (ids === null) await q`DELETE FROM case_shares WHERE account_id=${accountId}`;
+      else for (const id of ids) await q`DELETE FROM case_shares WHERE account_id=${accountId} AND case_id=${id}`;
+      return;
+    }
+    const db = localLoad();
+    db.caseShares = db.caseShares.filter((x) => x.account_id !== accountId || (ids && !ids.has(x.case_id)));
+    localSave(db);
+  },
+  async findCaseShare(tokenHash) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT account_id, case_id FROM case_shares WHERE token_hash=${tokenHash}`;
+      return r[0] ? { accountId: r[0].account_id, caseId: r[0].case_id } : null;
+    }
+    const x = localLoad().caseShares.find((y) => y.token_hash === tokenHash);
+    return x ? { accountId: x.account_id, caseId: x.case_id } : null;
+  },
 };
 
 /* ---------- صيغة workspace v2 والترحيل من القديمة ---------- */
+// رقم الملف الكامل في mahakim.ma: الرقم الترتيبي/الرمز/السنة (مثال 2645/2503/2024).
+function parseCaseNumberParts(caseNumber) {
+  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d{4})\s*$/.exec(String(caseNumber || ''));
+  return m ? { caseSeq: m[1], caseCode: m[2], caseYear: m[3] } : { caseSeq: '', caseCode: '', caseYear: '' };
+}
+function composeCaseNumber(seq, code, year, fallback) {
+  const parts = [String(seq || '').trim(), String(code || '').trim(), String(year || '').trim()];
+  return parts.every(Boolean) ? parts.join('/') : String(fallback || '').trim();
+}
 function emptyWs() {
   return {
     v: 2, clients: [], cases: [], sessions: [], documents: [], tasks: [],
     files: [], savedDocuments: [],
-    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1 },
+    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1, caseUpdates: 1 },
   };
 }
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
@@ -377,6 +427,11 @@ function normalizeWs(raw) {
   const ws = emptyWs();
   const oldNext = intOrNull(src.nextId) || 1;
   const alloc = {};
+  ws.nextIds.caseUpdates = Math.max(
+    (src.nextIds && intOrNull(src.nextIds.caseUpdates)) || 1,
+    arr(src.cases).reduce((m, c) => Math.max(m, ...arr(c && c.updates).map((u) => intOrNull(u && u.id) || 0)), 0) + 1,
+  );
+  alloc.caseUpdates = () => ws.nextIds.caseUpdates++;
   for (const k of COLLECTIONS) {
     const maxId = arr(src[k]).reduce((m, x) => Math.max(m, intOrNull(x && x.id) || 0), 0);
     const declared = src.nextIds && intOrNull(src.nextIds[k]);
@@ -425,10 +480,24 @@ function normalizeWs(raw) {
         embeddedDocuments.push({ id: alloc.documents(), caseId: id, name, status, notes: str(d.notes) });
       }
     }
+    const parsedParts = parseCaseNumberParts(caseNumber);
+    const caseSeq = str(c.caseSeq) || parsedParts.caseSeq;
+    const caseCode = str(c.caseCode) || parsedParts.caseCode;
+    const caseYear = str(c.caseYear) || parsedParts.caseYear;
     return {
       id, clientId: intOrNull(c.clientId) || 0,
       subject: str(c.subject) || (caseNumber ? `ملف ${caseNumber}` : ''),
-      caseNumber, court,
+      caseNumber: composeCaseNumber(caseSeq, caseCode, caseYear, caseNumber),
+      caseSeq, caseCode, caseYear, court,
+      updates: arr(c.updates).map((u) => ({
+        id: intOrNull(u && u.id) || alloc.caseUpdates(),
+        action: str(u && u.action),
+        nextSessionDate: /^\d{4}-\d{2}-\d{2}$/.test(str(u && u.nextSessionDate)) ? str(u.nextSessionDate) : '',
+        note: str(u && u.note),
+        createdAt: toMs(u && u.createdAt) || Date.now(),
+      })).filter((u) => u.action || u.nextSessionDate || u.note)
+        .sort((a, b) => b.createdAt - a.createdAt),
+      shareToken: /^[A-Za-z0-9_-]{32,}$/.test(str(c.shareToken)) ? str(c.shareToken) : '',
       opponent: str(c.opponent),
       caseType: str(c.caseType) || 'مدني',
       status: ['open', 'judged', 'closed'].includes(c.status) ? c.status : 'open',
@@ -868,7 +937,14 @@ const actions = {
   async deleteClient(args, ctx) {
     const id = idField(args, 'id');
     const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => { deleteClientFromWs(ws, id); return { ok: true }; });
+    let caseIds = [];
+    const result = await mutateWs(account.id, (ws) => {
+      caseIds = ws.cases.filter((c) => c.clientId === id).map((c) => c.id);
+      deleteClientFromWs(ws, id);
+      return { ok: true };
+    });
+    await store.deleteCaseShares(account.id, caseIds);
+    return result;
   },
 
   async saveCase(args, ctx) {
@@ -877,18 +953,30 @@ const actions = {
       clientId: idField(args, 'clientId'),
       subject: strField(args, 'subject', { min: 1, max: 200, minMsg: 'خاص موضوع القضية' }),
       caseNumber: strField(args, 'caseNumber', { max: 60, def: '' }),
+      caseSeq: strField(args, 'caseSeq', { max: 20, def: '' }),
+      caseCode: strField(args, 'caseCode', { max: 20, def: '' }),
+      caseYear: strField(args, 'caseYear', { max: 4, def: '' }),
       court: strField(args, 'court', { max: 120, def: '' }),
       opponent: strField(args, 'opponent', { max: 120, def: '' }),
       caseType: strField(args, 'caseType', { max: 40, def: 'مدني' }),
       status: enumField(args, 'status', ['open', 'judged', 'closed'], 'open', 'حالة الملف ما صحيحة'),
       notes: strField(args, 'notes', { max: 2000, def: '' }),
     };
+    for (const k of ['caseSeq', 'caseCode']) {
+      if (values[k] && !/^\d+$/.test(values[k])) fail('رقم الملف ورمزه خاصهم يكونو أرقام');
+    }
+    if (values.caseYear && !/^\d{4}$/.test(values.caseYear)) fail('سنة الملف خاصها تكون 4 أرقام');
+    const parsed = parseCaseNumberParts(values.caseNumber);
+    values.caseSeq = values.caseSeq || parsed.caseSeq;
+    values.caseCode = values.caseCode || parsed.caseCode;
+    values.caseYear = values.caseYear || parsed.caseYear;
+    values.caseNumber = composeCaseNumber(values.caseSeq, values.caseCode, values.caseYear, values.caseNumber);
     const account = await requireAccount(args, ctx);
     return mutateWs(account.id, (ws) => {
       ownClient(ws, values.clientId);
       if (id) { Object.assign(ownCase(ws, id), values); return { id }; }
       const newId = ws.nextIds.cases++;
-      ws.cases.push({ id: newId, ...values });
+      ws.cases.push({ id: newId, ...values, updates: [], shareToken: '' });
       return { id: newId };
     });
   },
@@ -896,7 +984,53 @@ const actions = {
   async deleteCase(args, ctx) {
     const id = idField(args, 'id');
     const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
+    const result = await mutateWs(account.id, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
+    await store.deleteCaseShares(account.id, [id]);
+    return result;
+  },
+
+  // سجل «جديد الملف»: آخر إجراء من mahakim.ma + الجلسة الجاية.
+  async addCaseUpdate(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const action = strField(args, 'action', { min: 1, max: 500, minMsg: 'كتب آخر إجراء وصل ليه الملف' });
+    const nextSessionDate = strField(args, 'nextSessionDate', { max: 10, def: '' });
+    if (nextSessionDate && !/^\d{4}-\d{2}-\d{2}$/.test(nextSessionDate)) fail('خاص تاريخ الجلسة الجاية يكون صحيح');
+    const note = strField(args, 'note', { max: 1000, def: '' });
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      const c = ownCase(ws, caseId);
+      if (!Array.isArray(c.updates)) c.updates = [];
+      const id = ws.nextIds.caseUpdates++;
+      c.updates.unshift({ id, action, nextSessionDate, note, createdAt: Date.now() });
+      return { id };
+    });
+  },
+
+  async deleteCaseUpdate(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const id = idField(args, 'id');
+    const account = await requireAccount(args, ctx);
+    return mutateWs(account.id, (ws) => {
+      const c = ownCase(ws, caseId);
+      c.updates = (c.updates || []).filter((u) => u.id !== id);
+      return { ok: true };
+    });
+  },
+
+  // رابط خاص بالكليان: إنشاء/تجديد (token جديد) ولا إلغاء.
+  async setCaseShare(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const mode = enumField(args, 'mode', ['create', 'revoke'], 'create');
+    const account = await requireAccount(args, ctx);
+    if (mode === 'revoke') {
+      await mutateWs(account.id, (ws) => { ownCase(ws, caseId).shareToken = ''; return { ok: true }; });
+      await store.deleteCaseShares(account.id, [caseId]);
+      return { ok: true, token: '' };
+    }
+    const token = crypto.randomBytes(32).toString('base64url');
+    await mutateWs(account.id, (ws) => { ownCase(ws, caseId).shareToken = token; return { ok: true }; });
+    await store.setCaseShare(sha(token), account.id, caseId);
+    return { ok: true, token };
   },
 
   async saveSession(args, ctx) {
@@ -1055,6 +1189,7 @@ const actions = {
         caseId = ws.nextIds.cases++;
         ws.cases.push({
           id: caseId, clientId, subject: p.newCaseSubject, caseNumber: '',
+          caseSeq: '', caseCode: '', caseYear: '', updates: [], shareToken: '',
           court: p.newCaseCourt, opponent: '', caseType: 'مدني', status: 'open', notes: '',
         });
       }
@@ -1395,7 +1530,10 @@ async function handleLegacy(req, res, p) {
             const c = ws.cases.find((x) => x.id === id);
             if (!c) return null;
             if (b.clientId !== undefined) c.clientId = intOrNull(b.clientId) || c.clientId;
-            if (b.number !== undefined) c.caseNumber = str(b.number);
+            if (b.number !== undefined) {
+              c.caseNumber = str(b.number);
+              Object.assign(c, parseCaseNumberParts(c.caseNumber));
+            }
             if (b.court !== undefined || b.courtType !== undefined) c.court = court;
             if (b.notes !== undefined) c.notes = str(b.notes);
             if (!c.subject && c.caseNumber) c.subject = `ملف ${c.caseNumber}`;
@@ -1406,7 +1544,9 @@ async function handleLegacy(req, res, p) {
           ws.cases.push({
             id: newId, clientId: intOrNull(b.clientId) || 0,
             subject: str(b.number) ? `ملف ${str(b.number)}` : '',
-            caseNumber: str(b.number), court, opponent: '', caseType: 'مدني',
+            caseNumber: str(b.number), ...parseCaseNumberParts(str(b.number)),
+            updates: [], shareToken: '',
+            court, opponent: '', caseType: 'مدني',
             status: 'open', notes: str(b.notes),
           });
           legacySyncCaseChildren(ws, newId, b);
@@ -1492,6 +1632,37 @@ module.exports = async (req, res) => {
       }
       const result = await actions[action](args, makeCtx(req, res));
       return send(res, 200, result);
+    }
+    if (p === '/api/public/case') {
+      if (req.method !== 'GET') return send(res, 405, { error: 'not found' });
+      const token = new URL(req.url, 'http://x').searchParams.get('token') || '';
+      if (!/^[A-Za-z0-9_-]{32,}$/.test(token)) return send(res, 404, { error: 'هاد الرابط ما خدامش' });
+      const share = await store.findCaseShare(sha(token));
+      if (!share) return send(res, 404, { error: 'هاد الرابط ما خدامش ولا تلغى' });
+      const owner = await store.byId(share.accountId);
+      if (!owner || owner.status !== 'active') return send(res, 404, { error: 'هاد الرابط ما خدامش' });
+      const ws = await loadWs(share.accountId);
+      const c = ws.cases.find((x) => x.id === share.caseId);
+      if (!c || c.shareToken !== token) return send(res, 404, { error: 'هاد الرابط ما خدامش ولا تلغى' });
+      const client = ws.clients.find((x) => x.id === c.clientId);
+      const updates = [...(c.updates || [])].sort((a, b) => b.createdAt - a.createdAt);
+      const nextFromSessions = ws.sessions
+        .filter((x) => x.caseId === c.id && !x.done && x.date >= new Date().toISOString().slice(0, 10))
+        .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
+      // غير هاد الملف: بلا CIN، بلا عنوان، بلا هاتف، بلا مبالغ، بلا ملاحظات داخلية.
+      return send(res, 200, {
+        clientName: client ? client.name : '',
+        subject: c.subject, caseNumber: c.caseNumber, court: c.court,
+        caseType: c.caseType, status: c.status,
+        officeName: owner.name,
+        latestUpdate: updates[0] || null,
+        updates: updates.slice(0, 20),
+        nextSessionDate: (updates[0] && updates[0].nextSessionDate) || (nextFromSessions ? nextFromSessions.date : ''),
+        nextSessionTime: nextFromSessions ? nextFromSessions.time : '',
+        missingDocuments: ws.documents
+          .filter((d) => d.caseId === c.id && d.status === 'missing')
+          .map((d) => d.name),
+      });
     }
     return await handleLegacy(req, res, p);
   } catch (e) {
