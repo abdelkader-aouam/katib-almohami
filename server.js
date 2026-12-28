@@ -1,4 +1,4 @@
-// كاتب المحامي — سيت مستقل، Node بلا dependencies
+// دليل المحامي والكتاب — سيت مستقل، Node بلا dependencies
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -187,4 +187,4 @@ const server = http.createServer(async (req, res) => {
     return send(res, 500, { error: 'وقع مشكل في السيرفر' });
   }
 });
-server.listen(PORT, () => console.log('كاتب المحامي خدام على http://localhost:' + PORT));
+server.listen(PORT, () => console.log('دليل المحامي والكتاب خدام على http://localhost:' + PORT));
