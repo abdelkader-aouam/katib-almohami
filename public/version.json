@@ -1,6 +1,6 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
+  "versionCode": 8,
+  "versionName": "1.7",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "تصليح رابط محاكم: الدخول نيشان لصفحة تتبع الملفات بالرابط الصحيح بلا #"
+  "notes": "العنوان ولى «تتبع ملفات القضايا» في البطاقة والزر وشاشة المحكمة الداخلية"
 }
