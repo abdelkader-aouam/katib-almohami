@@ -1416,6 +1416,7 @@ function TodayView({ vp }: { vp: VP }) {
     <div>
       <p className="text-lg font-semibold text-[var(--brass)]">{fmtDay.format(parseKey(vp.today))}</p>
       <h1 className="mt-1 text-3xl font-bold text-[var(--text)]">شنو عندك اليوم؟</h1>
+      <ViewModeNotice vp={vp} />
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
         <div className="dalil-navy-card rounded-3xl px-2 py-4">
@@ -1455,9 +1456,7 @@ function TodayView({ vp }: { vp: VP }) {
         <span className="min-w-0 flex-1">
           <span className="block text-lg font-bold text-[var(--text)]">الوثائق الإدارية والنماذج</span>
           <span className="block text-base text-[var(--dim)]">
-            {TEMPLATES.length} نموذج واجد: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود… ووثائق كل
-            موكّل مجموعة عندو
-            {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة مصورة` : ""}
+            {TEMPLATES.length} نموذج واجد: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود…
           </span>
         </span>
         <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
@@ -1500,13 +1499,15 @@ function TodayView({ vp }: { vp: VP }) {
         <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
-      <button
-        type="button"
-        className={`${primaryBtn} mt-3 w-full`}
-        onClick={() => vp.setSheet({ kind: "task", date: vp.today })}
-      >
-        <Icon d={I.checkSquare} /> زيد مهمة
-      </button>
+      {vp.arrange && (
+        <button
+          type="button"
+          className={`${primaryBtn} mt-3 w-full`}
+          onClick={() => vp.setSheet({ kind: "task", date: vp.today })}
+        >
+          <Icon d={I.checkSquare} /> زيد مهمة
+        </button>
+      )}
 
       {emptyAll && (
         <div className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 text-center">
@@ -1554,13 +1555,7 @@ function TodayView({ vp }: { vp: VP }) {
 
       {!emptyAll && (
         <>
-          <SectionTitle
-            action={
-              <AddButton label="مهمة" onClick={() => vp.setSheet({ kind: "task", date: vp.today })} />
-            }
-          >
-            اليوم
-          </SectionTitle>
+          <SectionTitle>اليوم</SectionTitle>
           <AgendaDay vp={vp} date={vp.today} emptyText="اليوم ما عندك حتى جلسة ولا مهمة. نهار خفيف!" />
 
           <SectionTitle>غدا · {fmtDayShort.format(parseKey(addDaysKey(vp.today, 1)))}</SectionTitle>
@@ -2082,7 +2077,9 @@ function TasksView({ vp }: { vp: VP }) {
       <ViewModeNotice vp={vp} />
       {myTasks.length === 0 && (
         <p className="mt-6 rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
-          مازال ما كاينة حتى مهمة. برك على «مهمة جديدة» وعمر شنو خاصك تدير، إمتى، وفين.
+          {vp.arrange
+            ? "مازال ما كاينة حتى مهمة. برك على «مهمة جديدة» وعمر شنو خاصك تدير، إمتى، وفين."
+            : "مازال ما كاينة حتى مهمة مرتبة."}
         </p>
       )}
       {groups.map(
@@ -2105,7 +2102,7 @@ function TasksView({ vp }: { vp: VP }) {
                         caseRow={c}
                         client={c ? clientById.get(c.clientId) : undefined}
                         overdue={t.date < vp.today}
-                        arrange
+                        arrange={vp.arrange}
                         onToggle={vp.toggleTask}
                         onEdit={(task) => vp.setSheet({ kind: "task", task })}
             data={vp.data}
@@ -2812,6 +2809,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         )}
       </div>
 
+
       <SectionTitle
         action={
           vp.arrange ? (
@@ -2821,57 +2819,53 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
       >
         وثائق عامة ديال {client.name}
       </SectionTitle>
-      {generalFiles.length === 0 && allFiles.length === 0 ? (
-        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-          مازال ما كاينة حتى وثيقة مصورة عند هاد الموكّل.
-        </p>
-      ) : generalFiles.length === 0 ? (
-        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-          الوثائق كاملة مرتبطة بالقضايا اللي الفوق.
-        </p>
-      ) : (
+      {generalFiles.length > 0 ? (
         <>
           <FileGrid files={generalFiles} vp={vp} />
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap gap-2">
             <CombinedPrintButton
               title={`وثائق ${client.name}`}
-              subtitle="وثائق عامة مرتبة"
+              subtitle={`${generalFiles.length} وثيقة عامة مرتبة`}
               files={generalFiles}
               label="الأوراق العامة للطبع"
             />
           </div>
         </>
+      ) : (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-base text-[var(--dim)]">
+          ما كاينة حتى وثيقة عامة مرتبة. الوثائق كاملة مرتبطة بالقضايا اللي الفوق.
+        </p>
       )}
 
       {savedDocs.filter((d) => !d.caseId).length > 0 && (
         <>
-          <SectionTitle>وثائق معمرة محفوظة</SectionTitle>
+          <SectionTitle>وثائق معمرة محفوظة عند {client.name}</SectionTitle>
           <div className="flex flex-col gap-3">
-            {savedDocs
-              .filter((d) => !d.caseId)
-              .map((d) => (
-                <SavedDocRow key={d.id} vp={vp} doc={d} />
-              ))}
+            {savedDocs.filter((d) => !d.caseId).map((d) => (
+              <SavedDocRow key={d.id} vp={vp} doc={d} />
+            ))}
           </div>
         </>
       )}
 
       {vp.arrange && (
-        <button
-          type="button"
-          className="mt-8 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
-          onClick={() =>
-            vp.confirmDelete(
-              `تحيد الموكّل «${client.name}» بقضاياه ووثائقه المصورة كاملين؟`,
-              async () => {
-                await api.deleteClient({ token: vp.token, id: client.id });
-                onBack();
-              },
-            )
-          }
-        >
-          <Icon d={I.trash} size={20} /> حيد الموكّل
-        </button>
+        <div className="mt-8">
+          <button
+            type="button"
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+            onClick={() =>
+              vp.confirmDelete(
+                `تحيد الموكّل «${client.name}» ووثائقه المصورة كاملين؟`,
+                async () => {
+                  await api.deleteClient({ token: vp.token, id: client.id });
+                  onBack();
+                },
+              )
+            }
+          >
+            <Icon d={I.trash} size={20} /> حيد الموكّل
+          </button>
+        </div>
       )}
     </div>
   );
@@ -2888,14 +2882,10 @@ const FILE_CATEGORIES = [
   "تصريح بالشرف",
   "مقال / شكاية",
   "وصل / فاتورة",
-  "صورة وثيقة",
   "عقد الزواج",
-  "رسم الولادة",
-  "شهادة السكنى",
-  "شهادة طبية",
   "خبرة",
-  "استدعاء",
   "تبليغ",
+  "صورة وثيقة",
   "أخرى",
 ];
 const isImageFile = (f: ClientFile) => f.contentType.startsWith("image/");
@@ -2965,60 +2955,51 @@ async function shareOrDownloadHtml(filename: string, html: string): Promise<stri
   return "تنزلات الورقة في الهاتف. افتحها في كروم واطبعها، ولا صيفطها لبلاصة الفوطوكوبي.";
 }
 
-/** Shrink phone photos before upload so filing is fast and the request
-    stays safely under Vercel's body limit. Big photos are resized and
-    recompressed in steps until they fit; PDFs cannot be shrunk here, so
-    an oversized PDF is refused with a clear split-it message instead of
-    failing silently at the hosting limit. */
-const MAX_UPLOAD_BYTES = 2_800_000;
+/** Shrink phone photos before upload so filing is fast and storage stays light. */
 async function prepareUpload(
   file: File,
 ): Promise<{ dataBase64: string; mimeType: string }> {
   if (file.type === "application/pdf") {
-    if (file.size > MAX_UPLOAD_BYTES) {
-      throw new Error(`«${file.name}» كبير بزاف للرفع، قسم الـPDF على أجزاء صغيرة ولا صغرو قبل ما تصيفطو`);
+    if (file.size > 2.8 * 1024 * 1024) {
+      throw new Error(`«${file.name}» كبير بزاف، قسمو ولا صغرو قبل ما ترفعو`);
     }
     return fileToBase64(file);
   }
   if (file.type.startsWith("image/")) {
     try {
       const bitmap = await createImageBitmap(file);
-      const attempts: [number, number][] = [
-        [1800, 0.85], [1600, 0.8], [1400, 0.74], [1200, 0.68], [1000, 0.62],
+      const stages: [number, number][] = [
+        [1800, 0.85],
+        [1600, 0.8],
+        [1400, 0.75],
+        [1200, 0.7],
+        [1000, 0.65],
       ];
-      let blob: Blob | null = null;
-      for (const [maxDim, quality] of attempts) {
+      let encoded: { dataBase64: string; mimeType: string } | null = null;
+      for (const [maxDim, quality] of stages) {
         const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(bitmap.width * scale));
         canvas.height = Math.max(1, Math.round(bitmap.height * scale));
         const ctx2d = canvas.getContext("2d");
         if (!ctx2d) throw new Error("canvas");
-        ctx2d.fillStyle = "#ffffff";
-        ctx2d.fillRect(0, 0, canvas.width, canvas.height);
         ctx2d.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        blob = await new Promise<Blob | null>((resolve) =>
+        const blob = await new Promise<Blob | null>((resolve) =>
           canvas.toBlob(resolve, "image/jpeg", quality),
         );
-        if (blob && blob.size <= MAX_UPLOAD_BYTES) break;
+        if (!blob) throw new Error("canvas");
+        encoded = await fileToBase64(blob);
+        if (blob.size <= 2.8 * 1024 * 1024) break;
       }
       bitmap.close();
-      if (!blob) throw new Error("canvas");
-      if (blob.size > MAX_UPLOAD_BYTES) {
-        throw new Error(`«${file.name}» مازال كبير حتى بعد التصغير، صورو من قريب ولا قسمو على صفحات`);
-      }
-      const encoded = await fileToBase64(blob);
+      if (!encoded) throw new Error("canvas");
       return { dataBase64: encoded.dataBase64, mimeType: "image/jpeg" };
-    } catch (e) {
-      if (e instanceof Error && e.message.includes("مازال كبير")) throw e;
-      if (
-        ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type) &&
-        file.size <= MAX_UPLOAD_BYTES
-      ) {
+    } catch {
+      if (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type) && file.size <= 2.8 * 1024 * 1024) {
         return fileToBase64(file);
       }
       throw new Error(
-        `«${file.name}» ما قدرناش نقراوه ولا نصغروه. حول الصورة لـJPG ولا صورها بالكاميرا من هنا`,
+        `«${file.name}» ما قدرناش نقراوه ولا كبير بزاف. حول الصورة لـJPG ولا صورها بالكاميرا من هنا`,
       );
     }
   }
@@ -3052,9 +3033,7 @@ function FileThumb({
       <span className="block truncate px-3 py-2 text-base font-bold text-[var(--text)]">
         {file.title}
       </span>
-      <span className="block truncate px-3 pb-2 text-sm text-[var(--dim)]">
-        {file.category} · {file.archiveYear}
-      </span>
+      <span className="block truncate px-3 pb-2 text-sm text-[var(--dim)]">{file.category}</span>
     </button>
   );
 }
@@ -3275,8 +3254,8 @@ function UploadForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
-        صور وثائق الموكّل، وغادي يدخلو لأرشيفو مصنفين بالنوع والسنة والملف. تقدر تصيفط بزاف
-        ديال الصفحات مرة وحدة، والصور الكبيرة كتصغر بوحدها قبل الرفع.
+        صور وثائق الموكّل، وغادي يدخلو لأرشيفو مصنفين بالنوع والسنة، وكل قضية بالوثائق ديالها. تقدر تصيفط
+        بزاف ديال الصفحات مرة وحدة.
       </p>
       <Field label="الموكّل *">
         <select
@@ -3303,7 +3282,7 @@ function UploadForm({
               <input {...FIELDS.uploadClientFile.newClientFirstName} aria-label="الاسم الشخصي ديال الموكّل الجديد" className={inputCls} value={newFirst} onChange={(e) => setNewFirst(e.target.value)} />
             </Field>
             <Field label="الاسم العائلي *">
-              <input {...FIELDS.uploadClientFile.newClientLastName} aria-label="الاسم العائلي ديال الموكّل الجديد" className={inputCls} value={newLast} onChange={(e) => setNewLast(e.target.value)} />
+              <input {...FIELDS.uploadClientFile.newClientLastName} aria-label="الاسم العائلي الموكّل الجديد" className={inputCls} value={newLast} onChange={(e) => setNewLast(e.target.value)} />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -3359,10 +3338,8 @@ function UploadForm({
           className={inputCls}
           dir="ltr"
           inputMode="numeric"
-          pattern="[0-9]{4}"
           value={archiveYear}
-          onChange={(e) => setArchiveYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
-          placeholder={String(new Date().getFullYear())}
+          onChange={(e) => setArchiveYear(e.target.value)}
         />
       </Field>
 
@@ -3511,9 +3488,8 @@ function FileEditForm({
           className={inputCls}
           dir="ltr"
           inputMode="numeric"
-          pattern="[0-9]{4}"
           value={archiveYear}
-          onChange={(e) => setArchiveYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+          onChange={(e) => setArchiveYear(e.target.value)}
         />
       </Field>
       <Field label="الموكّل">
@@ -4114,7 +4090,7 @@ function TemplateCard({
         <span className="block text-lg font-bold text-[var(--text)]">{template.title}</span>
         <span className="block text-base text-[var(--dim)]">{template.hint}</span>
       </span>
-      <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
+      <Icon d={I.chevL} size={22} />
     </button>
   );
 }
@@ -4216,7 +4192,8 @@ function TemplatePickerList({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-base font-semibold text-[var(--dim)]">
-        {TEMPLATES.length} نموذج مساعد على الصياغة. اختار النموذج والموكّل، وراجع الوثيقة قبل التوقيع ولا الإيداع.
+        {TEMPLATES.length} نموذج واجد ديال المحكمة والإدارات. اختار النموذج، ومن بعد اختار
+        الموكّل وغادي يعمر بوحدو بالبيانات ديالو.
       </p>
       <div className="relative">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
@@ -4225,7 +4202,7 @@ function TemplatePickerList({
         <input
           aria-label="قلب في النماذج"
           className={`${inputCls} pr-12`}
-          placeholder="قلب: حجز، نفقة، كراء…"
+          placeholder="قلب: حجز، نفقة، شهادة، كراء، استئناف…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -4235,7 +4212,6 @@ function TemplatePickerList({
     </div>
   );
 }
-
 
 
 function FirstTimeIntro({ id, children }: { id: string; children: ReactNode }) {
@@ -4254,16 +4230,14 @@ function FirstTimeIntro({ id, children }: { id: string; children: ReactNode }) {
 }
 
 /* ---------- أرشيف الموكّلين ----------
-   الموكّل يمشي ويرجع بعد سنين: كل وثيقة مصورة/PDF محفوظة عند صاحبها
-   ومصنفة بالنوع وسنة الأرشيف والملف المرتبط، والبحث كيقلب في الاسم
-   ورقم الملف والنوع والسنة والعنوان والملاحظة بنتائج فورية. البيانات
-   هي نفس وثائق المكتب الحالية (files) بحقول إضافية فقط، لذلك الأرشيف
-   خاضع لنفس عزل المكاتب وصلاحيات الفريق. */
+   الوثائق المصورة/PDF محفوظة عند صاحبها ومصنفة بالنوع وسنة الأرشيف
+   والملف المرتبط. هي نفس files، وكتبان هنا وفي صفحة الموكّل فقط،
+   ماشي مضوبلة في صفحة الوثائق. */
 function normalizeArchiveSearch(v: string): string {
   return v
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[ً-ٰٟـ]/g, "")
     .replace(/[إأآ]/g, "ا")
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")
@@ -4537,6 +4511,9 @@ function ArchiveView({ vp }: { vp: VP }) {
   );
 }
 
+/* ---------- الوثائق الإدارية: النماذج والمعمرة المحفوظة فقط ----------
+   الوثائق المصورة ما كتبانش هنا، بلاصتها الأرشيف وصفحة الموكّل،
+   باش ما تتضوبلش. */
 function DocumentsView({ vp }: { vp: VP }) {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<TemplateCategory | "all">("all");
@@ -4544,18 +4521,6 @@ function DocumentsView({ vp }: { vp: VP }) {
   const saved = [...vp.data.savedDocuments]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .filter((d) => !query || d.title.includes(query));
-  const groups = vp.data.clients
-    .map((client) => ({
-      client,
-      files: vp.data.files.filter((f) => f.clientId === client.id),
-    }))
-    .filter((g) => g.files.length > 0)
-    .filter(
-      (g) =>
-        !query ||
-        g.client.name.includes(query) ||
-        g.files.some((f) => f.title.includes(query) || f.category.includes(query)),
-    );
   const templates = TEMPLATES.filter(
     (t) => (cat === "all" || t.category === cat) && templateMatches(t, query),
   );
@@ -4566,14 +4531,9 @@ function DocumentsView({ vp }: { vp: VP }) {
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-3xl font-bold text-[var(--text)]">الوثائق الإدارية</h1>
-        {vp.arrange && (
-          <AddButton label="صور وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
-        )}
-      </div>
+      <h1 className="text-3xl font-bold text-[var(--text)]">الوثائق الإدارية</h1>
       <ViewModeNotice vp={vp} />
-      <FirstTimeIntro id="docs">{TEMPLATES.length} نموذج مساعد على الصياغة، ماشي وثائق رسمية صادرة عن المحكمة ولا الإدارة. قلب على الورقة، اختار الموكّل وغادي تعمر ببياناتو، وراجعها مزيان قبل التوقيع ولا الإيداع؛ المسؤولية على المستعمل. آخر تحديث للنماذج: 29 دجنبر 2026.</FirstTimeIntro>
+      <FirstTimeIntro id="docs">{TEMPLATES.length} نموذج مساعد على الصياغة، ماشي وثائق رسمية صادرة عن المحكمة ولا الإدارة. قلب على الورقة، اختار الموكّل وغادي تعمر ببياناتو، وراجعها مزيان قبل التوقيع ولا الإيداع؛ المسؤولية على المستعمل. آخر تحديث للنماذج: 29 دجنبر 2026. الوثائق المصورة بلاصتها أرشيف الموكّلين وصفحة الموكّل.</FirstTimeIntro>
 
       <div className="relative mt-4">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
@@ -4611,77 +4571,10 @@ function DocumentsView({ vp }: { vp: VP }) {
           ))}
         </div>
       )}
-
-      <SectionTitle
-        action={
-          vp.arrange ? (
-            <AddButton label="صور وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
-          ) : undefined
-        }
-      >
-        وثائق الموكّلين المصورة
-      </SectionTitle>
-      {groups.length === 0 ? (
-        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
-          {vp.data.files.length === 0
-            ? vp.arrange
-              ? "مازال ما تصورات حتى وثيقة. صور وثائق الناس من هنا، وكل موكّل غادي تجمع عندو الوثائق ديالو."
-              : "مازال ما كاينة حتى وثيقة مصورة مرتبة."
-            : "ما لقينا حتى وثيقة بهاد القلب."}
-        </p>
-      ) : (
-        <div className="flex flex-col gap-5">
-          {groups.map(({ client, files }) => (
-            <section
-              key={client.id}
-              className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4"
-            >
-              <button
-                type="button"
-                onClick={() => vp.openClient(client.id)}
-                aria-label={`شوف بيانات ووثائق ${client.name}`}
-                className="flex w-full items-center justify-between gap-3 text-start"
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-xl font-bold text-[var(--text)]">
-                    {client.name}
-                  </span>
-                  <span className="block text-base text-[var(--dim)]">
-                    {files.length} {files.length === 1 ? "وثيقة" : "وثائق"} مجموعة عندو
-                  </span>
-                </span>
-                <Badge tone="brass">{files.length}</Badge>
-              </button>
-              <div className="mt-3">
-                <FileGrid files={files.slice(0, 6)} vp={vp} />
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" className={ghostBtn} onClick={() => vp.openClient(client.id)}>
-                  كل وثائق {client.name}
-                </button>
-                <CombinedPrintButton
-                  title={`وثائق ${client.name}`}
-                  subtitle={`${files.length} وثيقة مرتبة`}
-                  files={files}
-                  label="الأوراق كاملة للطبع"
-                />
-                {vp.arrange && (
-                  <button
-                    type="button"
-                    className={ghostBtn}
-                    onClick={() => vp.setSheet({ kind: "upload", clientId: client.id })}
-                  >
-                    <Icon d={I.camera} size={20} /> زيد صورة
-                  </button>
-                )}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
+
 
 function FileViewer({
   vp,
@@ -5254,7 +5147,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
   {
     "title": "٧. الوثائق والنماذج والطباعة",
     "steps": [
-      "من الصفحة الرئيسية اضغط «الوثائق الإدارية والنماذج»، أو ادخل تبويب «الوثائق».",
+      "من الصفحة الرئيسية اضغط «الوثائق الإدارية والنماذج»، أو ادخل تبويب «الوثائق». هذا التبويب للنماذج والوثائق المملوءة المحفوظة فقط؛ أما الوثائق المصوّرة فمكانها «أرشيف الموكّلين» وصفحة الموكّل، حتى لا تتكرر في مكانين.",
       "ابحث عن النموذج المطلوب أو تصفّح الأصناف: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود وغيرها.",
       "اختر النموذج واملأ خاناته؛ تُملأ بيانات الموكّل والملف تلقائيًا متى اخترتهما.",
       "احفظ الوثيقة المملوءة تحت اسم الموكّل للرجوع إليها لاحقًا.",
