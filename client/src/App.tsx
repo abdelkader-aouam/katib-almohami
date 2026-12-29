@@ -55,7 +55,7 @@ function visibleTasks(data: Data): Task[] {
   if (!office || office.isOwner || !data.account) return data.tasks;
   return data.tasks.filter((t) => !t.assigneeId || t.assigneeId === data.account!.id);
 }
-type Tab = "today" | "planning" | "cases" | "clients" | "docs" | "tasks";
+type Tab = "today" | "planning" | "cases" | "clients" | "archive" | "docs" | "tasks";
 
 type Sheet =
   | { kind: "client"; client?: Client }
@@ -286,6 +286,7 @@ const I = {
   check: "M20 6 9 17l-5-5",
   book: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5",
   lock: "M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zM8 11V7a4 4 0 0 1 8 0v4M12 15v2",
+  archive: "M3 4h18v5H3zM5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4",
 };
 
 /* ---------- small UI ---------- */
@@ -1446,6 +1447,25 @@ function TodayView({ vp }: { vp: VP }) {
           <span className="block text-lg font-bold text-[var(--text)]">تتبع ملفات القضايا</span>
           <span className="block text-base text-[var(--dim)]">
             في السيت الرسمي ديال المحكمة
+          </span>
+        </span>
+        <Icon d={I.chevL} size={22} />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => vp.goTab("archive")}
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        aria-label="أرشيف الزبناء، قلب على وثيقة قديمة بالاسم ولا السنة ولا رقم الملف"
+      >
+        <span className="text-[var(--brass)]">
+          <Icon d={I.archive} size={30} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-lg font-bold text-[var(--text)]">أرشيف الزبناء</span>
+          <span className="block text-base text-[var(--dim)]">
+            الزبون رجع بعد سنين؟ قلب بالاسم ولا السنة ولا رقم الملف وغادي تلقى وثائقو في ثواني
+            {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة في الأرشيف` : ""}
           </span>
         </span>
         <Icon d={I.chevL} size={22} />
@@ -2740,6 +2760,25 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         </div>
       </div>
 
+      <button
+        type="button"
+        onClick={() => vp.goTab("archive")}
+        className="dalil-gold-card mt-4 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        aria-label={`أرشيف ${client.name}`}
+      >
+        <span className="text-[var(--brass)]"><Icon d={I.archive} size={30} /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-lg font-bold text-[var(--text)]">أرشيف {client.name}</span>
+          <span className="block text-base text-[var(--dim)]">
+            {allFiles.length} وثيقة مصنفة بالنوع والسنة والملف
+            {allFiles.length > 0
+              ? ` · من ${Math.min(...allFiles.map((f) => f.archiveYear))} حتى ${Math.max(...allFiles.map((f) => f.archiveYear))}`
+              : ""}
+          </span>
+        </span>
+        <Icon d={I.chevL} size={22} />
+      </button>
+
       <SectionTitle
         action={
           vp.arrange ? (
@@ -2875,6 +2914,13 @@ const FILE_CATEGORIES = [
   "مقال / شكاية",
   "وصل / فاتورة",
   "صورة وثيقة",
+  "عقد الزواج",
+  "رسم الولادة",
+  "شهادة السكنى",
+  "شهادة طبية",
+  "خبرة",
+  "استدعاء",
+  "تبليغ",
   "أخرى",
 ];
 const isImageFile = (f: ClientFile) => f.contentType.startsWith("image/");
@@ -2944,40 +2990,60 @@ async function shareOrDownloadHtml(filename: string, html: string): Promise<stri
   return "تنزلات الورقة في التيليفون. افتحها في كروم واطبعها، ولا صيفطها لبلاصة الفوطوكوبي.";
 }
 
-/** Shrink phone photos before upload so filing is fast and storage stays light. */
+/** Shrink phone photos before upload so filing is fast and the request
+    stays safely under Vercel's body limit. Big photos are resized and
+    recompressed in steps until they fit; PDFs cannot be shrunk here, so
+    an oversized PDF is refused with a clear split-it message instead of
+    failing silently at the hosting limit. */
+const MAX_UPLOAD_BYTES = 2_800_000;
 async function prepareUpload(
   file: File,
 ): Promise<{ dataBase64: string; mimeType: string }> {
   if (file.type === "application/pdf") {
-    if (file.size > 10 * 1024 * 1024) {
-      throw new Error(`«${file.name}» كبير بزاف، قسم الـPDF على صفحات ولا صغرو`);
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`«${file.name}» كبير بزاف للرفع، قسم الـPDF على أجزاء صغيرة ولا صغرو قبل ما تصيفطو`);
     }
     return fileToBase64(file);
   }
   if (file.type.startsWith("image/")) {
     try {
       const bitmap = await createImageBitmap(file);
-      const maxDim = 1800;
-      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const ctx2d = canvas.getContext("2d");
-      if (!ctx2d) throw new Error("canvas");
-      ctx2d.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const attempts: [number, number][] = [
+        [1800, 0.85], [1600, 0.8], [1400, 0.74], [1200, 0.68], [1000, 0.62],
+      ];
+      let blob: Blob | null = null;
+      for (const [maxDim, quality] of attempts) {
+        const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const ctx2d = canvas.getContext("2d");
+        if (!ctx2d) throw new Error("canvas");
+        ctx2d.fillStyle = "#ffffff";
+        ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+        ctx2d.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", quality),
+        );
+        if (blob && blob.size <= MAX_UPLOAD_BYTES) break;
+      }
       bitmap.close();
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", 0.85),
-      );
       if (!blob) throw new Error("canvas");
+      if (blob.size > MAX_UPLOAD_BYTES) {
+        throw new Error(`«${file.name}» مازال كبير حتى بعد التصغير، صورو من قريب ولا قسمو على صفحات`);
+      }
       const encoded = await fileToBase64(blob);
       return { dataBase64: encoded.dataBase64, mimeType: "image/jpeg" };
-    } catch {
-      if (["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("مازال كبير")) throw e;
+      if (
+        ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type) &&
+        file.size <= MAX_UPLOAD_BYTES
+      ) {
         return fileToBase64(file);
       }
       throw new Error(
-        `«${file.name}» ما قدرناش نقراوه. حول الصورة لـJPG ولا صورها بالكاميرا من هنا`,
+        `«${file.name}» ما قدرناش نقراوه ولا نصغروه. حول الصورة لـJPG ولا صورها بالكاميرا من هنا`,
       );
     }
   }
@@ -3011,7 +3077,9 @@ function FileThumb({
       <span className="block truncate px-3 py-2 text-base font-bold text-[var(--text)]">
         {file.title}
       </span>
-      <span className="block truncate px-3 pb-2 text-sm text-[var(--dim)]">{file.category}</span>
+      <span className="block truncate px-3 pb-2 text-sm text-[var(--dim)]">
+        {file.category} · {file.archiveYear}
+      </span>
     </button>
   );
 }
@@ -3164,6 +3232,7 @@ function UploadForm({
   const [caseSel, setCaseSel] = useState<string>(presetCaseId ? String(presetCaseId) : "");
   const [newCaseSubject, setNewCaseSubject] = useState("");
   const [category, setCategory] = useState(FILE_CATEGORIES[9] ?? "صورة وثيقة");
+  const [archiveYear, setArchiveYear] = useState(String(new Date().getFullYear()));
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [picked, setPicked] = useState<File[]>([]);
@@ -3209,6 +3278,7 @@ function UploadForm({
           newCaseCourt: "",
           title: picked.length > 1 ? `${baseTitle} - صفحة ${i + 1}` : baseTitle,
           category,
+          archiveYear: Number(archiveYear) || new Date().getFullYear(),
           notes,
           fileName: file.name,
           mimeType: prepared.mimeType,
@@ -3230,8 +3300,8 @@ function UploadForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
-        صور وثائق الكليان، وغادي يتجمعو عندو في أوراق مرتبة، وكل قضية بالوثائق ديالها. تقدر تصيفط
-        بزاف ديال الصفحات مرة وحدة.
+        صور وثائق الكليان، وغادي يدخلو لأرشيفو مصنفين بالنوع والسنة والملف. تقدر تصيفط بزاف
+        ديال الصفحات مرة وحدة، والصور الكبيرة كتصغر بوحدها قبل الرفع.
       </p>
       <Field label="الكليان *">
         <select
@@ -3307,6 +3377,19 @@ function UploadForm({
           <input {...FIELDS.uploadClientFile.title} aria-label="عنوان الوثيقة" className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: عقد الكراء" />
         </Field>
       </div>
+
+      <Field label="سنة الأرشيف (سنة الوثيقة، حتى إلا كانت قديمة)">
+        <input
+          aria-label="سنة الأرشيف"
+          className={inputCls}
+          dir="ltr"
+          inputMode="numeric"
+          pattern="[0-9]{4}"
+          value={archiveYear}
+          onChange={(e) => setArchiveYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+          placeholder={String(new Date().getFullYear())}
+        />
+      </Field>
 
       <div className="grid grid-cols-2 gap-3">
         <label
@@ -3398,6 +3481,7 @@ function FileEditForm({
   const invalidate = useInvalidate();
   const [title, setTitle] = useState(file.title);
   const [category, setCategory] = useState(file.category);
+  const [archiveYear, setArchiveYear] = useState(String(file.archiveYear));
   const [notes, setNotes] = useState(file.notes);
   const [clientSel, setClientSel] = useState(String(file.clientId));
   const [caseSel, setCaseSel] = useState(file.caseId ? String(file.caseId) : "");
@@ -3412,6 +3496,7 @@ function FileEditForm({
         caseId: caseSel ? Number(caseSel) : null,
         title: title.trim(),
         category,
+        archiveYear: Number(archiveYear) || file.archiveYear,
         notes,
       }),
     onSuccess: () => {
@@ -3444,6 +3529,17 @@ function FileEditForm({
           ))}
           {!FILE_CATEGORIES.includes(category) && <option value={category}>{category}</option>}
         </select>
+      </Field>
+      <Field label="سنة الأرشيف">
+        <input
+          aria-label="سنة الأرشيف"
+          className={inputCls}
+          dir="ltr"
+          inputMode="numeric"
+          pattern="[0-9]{4}"
+          value={archiveYear}
+          onChange={(e) => setArchiveYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+        />
       </Field>
       <Field label="الكليان">
         <select
@@ -4166,6 +4262,293 @@ function TemplatePickerList({
   );
 }
 
+
+/* ---------- أرشيف الزبناء ----------
+   الزبون يمشي ويرجع بعد سنين: كل وثيقة مصورة/PDF محفوظة عند صاحبها
+   ومصنفة بالنوع وسنة الأرشيف والملف المرتبط، والبحث كيقلب في الاسم
+   ورقم الملف والنوع والسنة والعنوان والملاحظة بنتائج فورية. البيانات
+   هي نفس وثائق المكتب الحالية (files) بحقول إضافية فقط، لذلك الأرشيف
+   خاضع لنفس عزل المكاتب وصلاحيات الفريق. */
+function normalizeArchiveSearch(v: string): string {
+  return v
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[إأآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .toLowerCase()
+    .trim();
+}
+
+function ArchiveView({ vp }: { vp: VP }) {
+  const { clientById, caseById } = maps(vp.data);
+  const [q, setQ] = useState("");
+  const [clientFilter, setClientFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [yearFilter, setYearFilter] = useState("");
+  const isOwner = !!vp.data.office?.isOwner;
+  const years = [...new Set(vp.data.files.map((f) => f.archiveYear))].sort((a, b) => b - a);
+  const categories = [...new Set([...FILE_CATEGORIES, ...vp.data.files.map((f) => f.category)])];
+  const clientsWithFiles = vp.data.clients.filter((c) =>
+    vp.data.files.some((f) => f.clientId === c.id),
+  );
+  const tokens = normalizeArchiveSearch(q).split(/\s+/).filter(Boolean);
+  const results = vp.data.files
+    .filter((f) => !clientFilter || f.clientId === Number(clientFilter))
+    .filter((f) => !categoryFilter || f.category === categoryFilter)
+    .filter((f) => !yearFilter || f.archiveYear === Number(yearFilter))
+    .filter((f) => {
+      if (tokens.length === 0) return true;
+      const client = clientById.get(f.clientId);
+      const caseRow = f.caseId ? caseById.get(f.caseId) : undefined;
+      const hay = normalizeArchiveSearch([
+        client?.name ?? "", client?.phone ?? "", client?.cin ?? "",
+        caseRow?.subject ?? "", caseRow ? fullCaseNumber(caseRow) : "",
+        caseRow?.court ?? "", caseRow?.opponent ?? "", caseRow?.caseType ?? "",
+        f.title, f.category, f.notes, f.fileName,
+        String(f.archiveYear), fmtFileDate.format(new Date(f.createdAt)),
+        f.uploadedByName,
+      ].join(" "));
+      return tokens.every((t) => hay.includes(t));
+    })
+    .sort((a, b) => b.archiveYear - a.archiveYear || b.createdAt - a.createdAt || b.id - a.id);
+  const grouped = clientsWithFiles
+    .map((client) => ({
+      client,
+      files: results.filter((f) => f.clientId === client.id),
+      total: vp.data.files.filter((f) => f.clientId === client.id).length,
+    }))
+    .filter((g) => g.files.length > 0);
+
+  const printPdf = (file: ClientFile) => {
+    const w = window.open(file.url, "_blank", "noopener,noreferrer");
+    if (!w) window.location.href = file.url;
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-3xl font-bold text-[var(--text)]">أرشيف الزبناء</h1>
+        {vp.arrange && (
+          <AddButton label="زيد وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
+        )}
+      </div>
+      <p className="mt-2 text-lg text-[var(--dim)]">
+        وثائق كل زبون محفوظة ومصنفة بالنوع والسنة والملف. الزبون رجع بعد سنين؟ قلب بالاسم ولا
+        رقم الملف ولا النوع ولا السنة ولا كلمة في العنوان، وغادي تلقاها في ثواني.
+      </p>
+
+      <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+        <div className="dalil-navy-card rounded-3xl px-2 py-4">
+          <p className="text-3xl font-bold">{vp.data.files.length}</p>
+          <p className="text-base font-semibold">وثيقة في الأرشيف</p>
+        </div>
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-4">
+          <p className="text-3xl font-bold text-[var(--text)]">{clientsWithFiles.length}</p>
+          <p className="text-base font-semibold text-[var(--dim)]">زبون عندو أرشيف</p>
+        </div>
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-4">
+          <p className="text-2xl font-bold text-[var(--text)]" dir="ltr">
+            {years.length ? `${years[years.length - 1]}–${years[0]}` : "—"}
+          </p>
+          <p className="text-base font-semibold text-[var(--dim)]">سنوات الأرشيف</p>
+        </div>
+      </div>
+
+      <div className="relative mt-4">
+        <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
+          <Icon d={I.search} size={22} />
+        </span>
+        <input
+          aria-label="قلب في أرشيف الزبناء"
+          className={`${inputCls} pr-12`}
+          placeholder="قلب: اسم الزبون، رقم الملف، حكم، 2019، عقد الكراء…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field label="الزبون">
+          <select aria-label="تصفية الأرشيف بالزبون" className={inputCls} value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
+            <option value="">كل الزبناء</option>
+            {clientsWithFiles.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="نوع الوثيقة">
+          <select aria-label="تصفية الأرشيف بنوع الوثيقة" className={inputCls} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+            <option value="">كل الأنواع</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="سنة الأرشيف">
+          <select aria-label="تصفية الأرشيف بالسنة" className={inputCls} value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
+            <option value="">كل السنوات</option>
+            {years.map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <SectionTitle>
+        {q || clientFilter || categoryFilter || yearFilter
+          ? `نتائج البحث (${results.length})`
+          : `الأرشيف كامل (${results.length})`}
+      </SectionTitle>
+
+      {vp.data.files.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
+          الأرشيف خاوي حتى دابا.
+          {vp.arrange ? " صور أول وثيقة وغادي تتصنف عند صاحبها بالنوع والسنة." : ""}
+        </p>
+      ) : results.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
+          ما لقينا حتى وثيقة بهاد البحث. جرب غير الاسم، ولا غير السنة، ولا نقص كلمة.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-5">
+          {grouped.map(({ client, files, total }) => (
+            <section key={client.id} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => vp.openClient(client.id)}
+                  aria-label={`أرشيف ${client.name} وبياناته`}
+                  className="min-w-0 text-start"
+                >
+                  <span className="block truncate text-xl font-bold text-[var(--text)]">{client.name}</span>
+                  <span className="block text-base text-[var(--dim)]">
+                    {files.length} من {total} وثيقة في أرشيفو
+                  </span>
+                </button>
+                <Badge tone="brass">{total}</Badge>
+              </div>
+              <div className="mt-3 flex flex-col gap-3">
+                {files.map((file) => {
+                  const caseRow = file.caseId ? caseById.get(file.caseId) : undefined;
+                  return (
+                    <article key={file.id} className="flex gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-3">
+                      <button
+                        type="button"
+                        onClick={() => vp.openFile(file, files)}
+                        aria-label={`افتح وثيقة الأرشيف: ${file.title}`}
+                        className="h-24 w-20 shrink-0 overflow-hidden rounded-xl bg-white"
+                      >
+                        {isImageFile(file) ? (
+                          <img src={file.url} alt={file.title} className="h-full w-full object-cover" loading="lazy" />
+                        ) : (
+                          <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--danger-bg)] text-[var(--danger)]">
+                            <Icon d={I.file} size={30} />
+                            <span className="text-sm font-bold">PDF</span>
+                          </span>
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => vp.openFile(file, files)}
+                          className="block w-full text-start"
+                        >
+                          <span className="block truncate text-lg font-bold text-[var(--text)]">{file.title}</span>
+                          <span className="mt-1 flex flex-wrap gap-1">
+                            <Badge tone="brass">{file.category}</Badge>
+                            <Badge tone="dim">{file.archiveYear}</Badge>
+                            {caseRow && <Badge tone="dim">{fullCaseNumber(caseRow) || caseRow.subject}</Badge>}
+                          </span>
+                          <span className="mt-1 block text-base text-[var(--dim)]">
+                            {[
+                              caseRow ? `الملف: ${caseRow.subject}` : "وثيقة عامة ديال الزبون",
+                              `تزادت: ${fmtFileDate.format(new Date(file.createdAt))}`,
+                              file.uploadedByName ? `زادها: ${file.uploadedByName}` : "",
+                            ].filter(Boolean).join(" · ")}
+                          </span>
+                          {file.notes && (
+                            <span className="mt-1 block text-base text-[var(--text)]">{file.notes}</span>
+                          )}
+                        </button>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <button type="button" className={ghostBtn} onClick={() => vp.openFile(file, files)}>
+                            افتح
+                          </button>
+                          <a href={file.url} download={file.fileName || file.title} className={ghostBtn} aria-label={`نزل وثيقة الأرشيف: ${file.title}`}>
+                            <Icon d={I.download} size={18} /> نزل
+                          </a>
+                          {isImageFile(file) ? (
+                            <CombinedPrintButton
+                              title={`أرشيف ${client.name} - ${file.title}`}
+                              subtitle={`${file.category} · ${file.archiveYear}`}
+                              files={[file]}
+                              label="طبع"
+                            />
+                          ) : (
+                            <button type="button" className={ghostBtn} onClick={() => printPdf(file)}>
+                              <Icon d={I.printer} size={18} /> افتح للطبع
+                            </button>
+                          )}
+                          {vp.arrange && (
+                            <button
+                              type="button"
+                              className={ghostBtn}
+                              onClick={() => vp.setSheet({ kind: "fileEdit", file })}
+                            >
+                              <Icon d={I.edit} size={18} /> عدل التصنيف
+                            </button>
+                          )}
+                          {vp.arrange && isOwner && (
+                            <button
+                              type="button"
+                              className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+                              onClick={() =>
+                                vp.confirmDelete(`تحيد وثيقة الأرشيف «${file.title}» ديال ${client.name}؟`, () =>
+                                  api.deleteClientFile({ token: vp.token, id: file.id }),
+                                )
+                              }
+                            >
+                              <Icon d={I.trash} size={18} /> حيد
+                            </button>
+                          )}
+                        </div>
+                        {vp.arrange && !isOwner && (
+                          <p className="mt-1 text-sm text-[var(--dim)]">حذف وثائق الأرشيف غير لمول المكتب.</p>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <CombinedPrintButton
+                  title={`أرشيف ${client.name}`}
+                  subtitle={`${files.length} وثيقة`}
+                  files={files}
+                  label="أوراق الأرشيف للطبع"
+                />
+                {vp.arrange && (
+                  <button
+                    type="button"
+                    className={ghostBtn}
+                    onClick={() => vp.setSheet({ kind: "upload", clientId: client.id })}
+                  >
+                    <Icon d={I.camera} size={20} /> زيد وثيقة لأرشيفو
+                  </button>
+                )}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DocumentsView({ vp }: { vp: VP }) {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<TemplateCategory | "all">("all");
@@ -4358,7 +4741,15 @@ function FileViewer({
         </div>
         <h2 className="text-2xl font-bold text-[var(--text)]">{file.title}</h2>
         <p className="mt-1 text-lg text-[var(--dim)]">
-          {[client?.name, caseRow?.subject, file.category, fmtFileDate.format(new Date(file.createdAt))]
+          {[
+            client?.name,
+            caseRow?.subject,
+            caseRow ? fullCaseNumber(caseRow) : "",
+            file.category,
+            `سنة الأرشيف ${file.archiveYear}`,
+            `تزادت ${fmtFileDate.format(new Date(file.createdAt))}`,
+            file.uploadedByName ? `زادها ${file.uploadedByName}` : "",
+          ]
             .filter(Boolean)
             .join(" · ")}
         </p>
@@ -4419,6 +4810,25 @@ function FileViewer({
           >
             <Icon d={I.download} /> نزل الوثيقة الأصلية
           </a>
+          {isImageFile(file) ? (
+            <CombinedPrintButton
+              title={file.title}
+              subtitle={`${client?.name ?? ""} · ${file.category} · ${file.archiveYear}`}
+              files={[file]}
+              label="طبع الوثيقة"
+            />
+          ) : (
+            <button
+              type="button"
+              className={ghostBtn}
+              onClick={() => {
+                const w = window.open(file.url, "_blank", "noopener,noreferrer");
+                if (!w) window.location.href = file.url;
+              }}
+            >
+              <Icon d={I.printer} size={20} /> افتح الـPDF للطبع
+            </button>
+          )}
           {vp.arrange && (
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -4431,6 +4841,7 @@ function FileViewer({
               >
                 <Icon d={I.edit} size={20} /> عدل / نقل
               </button>
+              {vp.data.office?.isOwner ? (
               <button
                 type="button"
                 className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
@@ -4443,6 +4854,11 @@ function FileViewer({
               >
                 <Icon d={I.trash} size={20} /> حيد الوثيقة
               </button>
+              ) : (
+                <p className="flex min-h-12 items-center justify-center rounded-2xl bg-[var(--surface-alt)] px-3 text-center text-sm font-bold text-[var(--dim)]">
+                  الحذف غير لمول المكتب
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -4874,7 +5290,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "افتح صفحة الزبون أو الملف، ثم أضف صورة أو ملف PDF من هاتفك.",
       "أعطِ الوثيقة عنوانًا وصنفًا، واربطها بملف إن أردت.",
       "تُحفظ الوثائق المصوّرة مجموعة عند الزبون، ويمكن فتحها وتكبيرها في أي وقت.",
-      "تنبيه: الصور الكبيرة جدًا قد لا تُرفع؛ صغّر حجم الصورة قبل رفعها إن ظهر خطأ."
+      "تُصغَّر الصور الكبيرة تلقائيًا قبل الرفع. أما ملف PDF الكبير جدًا فيجب تقسيمه أو تصغيره قبل رفعه."
     ]
   },
   {
@@ -4903,6 +5319,22 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     ]
   },
   {
+    "title": "١٢. أرشيف الزبناء",
+    "steps": [
+      "ادخل إلى تبويب «الأرشيف»، أو اضغط بطاقة «أرشيف الزبناء» في الصفحة الرئيسية.",
+      "كل زبون له أرشيفه الخاص: وثائقه المصوّرة وملفات PDF مجموعة عنده ومصنفة بنوع الوثيقة وسنة الأرشيف والملف المرتبط بها، مع ملاحظة وتاريخ الإضافة واسم من أضافها.",
+      "لإضافة وثيقة، اضغط «زد وثيقة»، ثم اختر الزبون والملف المرتبط إن وجد، وحدد نوع الوثيقة وعنوانها وسنة الأرشيف، وهي سنة الوثيقة نفسها ولو كانت قديمة.",
+      "صوّر الوثيقة بالكاميرا أو اختر صورة أو ملف PDF من الهاتف. تُصغَّر الصور الكبيرة تلقائيًا قبل الرفع، أما ملف PDF الكبير جدًا فيجب تقسيمه أو تصغيره قبل رفعه.",
+      "للبحث، اكتب اسم الزبون أو رقم الملف أو نوع الوثيقة أو السنة أو كلمة من العنوان أو الملاحظة؛ تظهر النتائج فورًا أثناء الكتابة.",
+      "يمكن أيضًا تصفية الأرشيف بالزبون أو بنوع الوثيقة أو بسنة الأرشيف.",
+      "إذا عاد الزبون بعد سنوات وسأل عن وثائقه، ابحث باسمه أو بسنة الوثيقة وستجدها مصنفة عنده دون تقليب الأرشيف الورقي.",
+      "افتح الوثيقة لعرضها مكبرة، أو نزّلها، أو اطبعها. ويمكن طباعة أوراق أرشيف الزبون المعروضة دفعة واحدة.",
+      "يمكن تعديل تصنيف الوثيقة وسنتها وملاحظتها ونقلها إلى زبون أو ملف آخر من زر «عدّل التصنيف».",
+      "حذف وثائق الأرشيف لصاحب المكتب وحده؛ أعضاء الفريق يضيفون الوثائق ويبحثون فيها ويعدّلون تصنيفها، ولا يحذفونها.",
+      "أرشيف كل مكتب معزول عن المكاتب الأخرى: لا يرى أي فريق أرشيف مكتب آخر."
+    ]
+  },
+  {
     "title": "أسئلة شائعة",
     "steps": [
       "لا أستطيع الدخول بعد طلب الحساب؟ الحساب ينتظر موافقة المدير أولًا؛ تواصل معه لتفعيله.",
@@ -4916,7 +5348,10 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "ماذا يحدث إن لم أجدّد الاشتراك؟ يُوقَف الدخول إلى الحساب، لكن البيانات لا تُحذف وتبقى محفوظة، ويعود الحساب للعمل عند الأداء.",
       "كيف يدخل الكاتب إلى مكتب المحامي؟ ينشئ له صاحب المكتب حسابًا من «المكتب والفريق»، أو يرسل إليه رمز دعوة يُدخله عند طلب الحساب.",
       "هل يرى العضو بياناته الشخصية أم بيانات المكتب؟ أثناء عضويته يرى بيانات المكتب فقط، وبياناته الشخصية تبقى محفوظة وتعود إليه إذا غادر الفريق.",
-      "ماذا يحدث إذا حذف صاحب المكتب عضوًا؟ تنقطع صلة العضو بالمكتب فورًا ولا يعود يرى مهامه ولا ملفاته."
+      "ماذا يحدث إذا حذف صاحب المكتب عضوًا؟ تنقطع صلة العضو بالمكتب فورًا ولا يعود يرى مهامه ولا ملفاته.",
+      "عاد زبون قديم بعد سنوات وطلب وثائقه؟ ادخل «أرشيف الزبناء» وابحث باسمه أو بسنة الوثيقة أو برقم الملف، وستظهر وثائقه المصنفة فورًا.",
+      "الوثيقة قديمة وتاريخها ليس تاريخ اليوم؟ أدخل سنة الوثيقة نفسها في خانة «سنة الأرشيف» عند إضافتها، وسيبقى تاريخ الإضافة محفوظًا وحده.",
+      "هل يستطيع الكاتب حذف وثيقة من الأرشيف؟ لا، الحذف لصاحب المكتب وحده؛ الكاتب يضيف ويبحث ويعدّل التصنيف فقط."
     ]
   }
 ];
@@ -5892,6 +6327,7 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "planning", label: "البلانينغ", icon: I.calendar },
   { key: "cases", label: "الملفات", icon: I.folder },
   { key: "clients", label: "الكليان", icon: I.users },
+  { key: "archive", label: "الأرشيف", icon: I.archive },
   { key: "docs", label: "الوثائق", icon: I.file },
   { key: "tasks", label: "المهام", icon: I.checkSquare },
 ];
@@ -6171,7 +6607,7 @@ export function App() {
             bottom: the shell's own tab bar overlays the bottom of the
             screen on phones and hid it there. */}
         <nav aria-label="التنقل" className="mx-auto mt-2 max-w-2xl border-t border-[var(--border)]">
-          <div className="grid grid-cols-6">
+          <div className="grid grid-cols-7">
             {TABS.map((t) => {
               const active = tab === t.key && !openCase && !openClient;
               const openTasks =
@@ -6238,6 +6674,8 @@ export function App() {
               <CasesView vp={vp} />
             ) : tab === "clients" ? (
               <ClientsView vp={vp} />
+            ) : tab === "archive" ? (
+              <ArchiveView vp={vp} />
             ) : tab === "docs" ? (
               <DocumentsView vp={vp} />
             ) : (
@@ -6320,7 +6758,7 @@ export function App() {
                         ? "عدل الوثيقة"
                         : "وثيقة جديدة"
                       : sheet.kind === "upload"
-                        ? "صور وثائق الكليان"
+                        ? "زيد وثيقة لأرشيف الزبون"
                         : sheet.kind === "templatePicker"
                           ? "اختار النموذج"
                           : sheet.kind === "template"
@@ -6429,7 +6867,7 @@ export function App() {
                 <Icon d={I.users} /> كليان جديد
               </button>
               <button type="button" className={primaryBtn} onClick={() => setSheet({ kind: "upload" })}>
-                <Icon d={I.camera} /> صور وثائق كليان
+                <Icon d={I.archive} /> زيد وثيقة للأرشيف
               </button>
               <button type="button" className={primaryBtn} onClick={() => setSheet({ kind: "templatePicker" })}>
                 <Icon d={I.file} /> نموذج إداري (تصريح، مقال، شكاية…)

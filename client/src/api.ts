@@ -115,6 +115,9 @@ export interface ClientFile {
   fileName: string;
   sizeBytes: number;
   notes: string;
+  archiveYear: number;
+  uploadedById: number | null;
+  uploadedByName: string;
   url: string;
   createdAt: number;
 }
