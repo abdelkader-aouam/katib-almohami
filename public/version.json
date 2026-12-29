@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
+  "versionCode": 7,
+  "versionName": "1.6",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "تصليح شاشة محاكم البيضاء: إعدادات WebView كاملة، الدخول من الرئيسية ثم تتبع الملف، وزر إعادة محاولة/فتح في المتصفح إلا ما تحملش"
+  "notes": "تصليح رابط محاكم: الدخول نيشان لصفحة تتبع الملفات بالرابط الصحيح بلا #"
 }
