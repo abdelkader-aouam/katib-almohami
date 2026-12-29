@@ -287,6 +287,8 @@ const I = {
   book: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5",
   lock: "M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zM8 11V7a4 4 0 0 1 8 0v4M12 15v2",
   archive: "M3 4h18v5H3zM5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4",
+  settings:
+    "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 
 /* ---------- small UI ---------- */
@@ -1301,8 +1303,6 @@ type VP = {
   toggleTask: (t: Task) => void;
   confirmDelete: (label: string, fn: () => Promise<unknown>) => void;
   goTab: (t: Tab) => void;
-  openGuide: () => void;
-  openTeam: () => void;
 };
 
 function maps(data: Data) {
@@ -1466,46 +1466,6 @@ function TodayView({ vp }: { vp: VP }) {
           <span className="block text-base text-[var(--dim)]">
             الموكّل رجع بعد سنين؟ قلب بالاسم ولا السنة ولا رقم الملف وغادي تلقى وثائقو في ثواني
             {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة في الأرشيف` : ""}
-          </span>
-        </span>
-        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
-      </button>
-
-      <button
-        type="button"
-        onClick={vp.openGuide}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
-        aria-label="دليل الاستعمال، شرح كيفية استعمال التطبيق خطوة بخطوة"
-      >
-        <span className="shrink-0 text-[var(--brass)]">
-          <Icon d={I.book} size={30} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-lg font-bold text-[var(--text)]">دليل الاستعمال</span>
-          <span className="block text-base text-[var(--dim)]">
-            شرح كيفية استعمال التطبيق خطوة بخطوة، من طلب الحساب إلى رابط الموكّل
-          </span>
-        </span>
-        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
-      </button>
-
-      <button
-        type="button"
-        onClick={vp.openTeam}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
-        aria-label="المكتب والفريق، زيد الأعضاء وأسند المهام لكل واحد"
-      >
-        <span className="shrink-0 text-[var(--brass)]">
-          <Icon d={I.users} size={30} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-lg font-bold text-[var(--text)]">المكتب والفريق</span>
-          <span className="block text-base text-[var(--dim)]">
-            {vp.data.office && !vp.data.office.isOwner
-              ? `انت ${TEAM_ROLE_LABEL[vp.data.office.myRole]} في مكتب ${vp.data.office.ownerName} · ${vp.data.office.members.length} في الفريق`
-              : (vp.data.office?.members.length ?? 1) > 1
-                ? `${vp.data.office!.members.length} في الفريق · أسند المهام لكل واحد وتابع شنو سالا`
-                : "زيد الكاتب ولا الفريق ديالك، وأسند المهام لكل واحد بلا ما تعيط ليه"}
           </span>
         </span>
         <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
@@ -4943,7 +4903,7 @@ function UsernameHint() {
 }
 
 /** دليل الاستعمال — بالعربية الفصحى الواضحة، خطوات مرقمة،
- *  مربوط من بطاقة في الصفحة الرئيسية. نفس محتوى نسخة PDF. */
+ *  مربوط من صفحة «الإعدادات». نفس محتوى نسخة PDF. */
 /** المكتب والفريق: مول المكتب يزيد الأعضاء (حساب مباشر ولا رمز دعوة)،
     يحيدهم فوراً، والعضو كيشوف الفريق ويقدر يخرج. المهام كتسند من
     استمارة المهمة، وكل عضو كيشوف مهامو في «مهام اليوم». */
@@ -5209,7 +5169,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "املأ الاسم الكامل واسم الدخول وكلمة السر، واختر المهنة: محامٍ أو كاتب محامٍ.",
       "وافق على شروط الاستعمال وحماية البيانات، ثم أرسل الطلب.",
       "ينتظر الحساب موافقة المدير؛ فلا يمكن الدخول قبل التفعيل.",
-      "بعد التفعيل، سجّل الدخول باسم الدخول وكلمة السر. يبقى الحساب مفتوحًا حتى تضغط «خروج».",
+      "بعد التفعيل، سجّل الدخول باسم الدخول وكلمة السر. يبقى الحساب مفتوحًا حتى تضغط «خروج» من صفحة «الإعدادات».",
       "الشهر الأول مجاني ابتداءً من تفعيل الحساب، ثم يكون الاستعمال بالاشتراك الشهري المتفق عليه مع المدير."
     ]
   },
@@ -5310,7 +5270,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "title": "١١. المكتب والفريق وإسناد المهام",
     "steps": [
       "كل حساب هو صاحب مكتبه: بياناته (الموكّلين والملفات والمهام) هي بيانات المكتب.",
-      "لإضافة الفريق، اضغط بطاقة «المكتب والفريق» في الصفحة الرئيسية.",
+      "لإضافة الفريق، اضغط «الإعدادات» في أعلى الشاشة، ثم «المكتب والفريق».",
       "يمكن لصاحب المكتب إنشاء حساب لكل عضو (كاتب أو مساعد أو محامٍ متدرب) باسم دخول وكلمة سر خاصين به، أو إرسال رمز دعوة إليه.",
       "رمز الدعوة صالح سبعة أيام ولاستعمال واحد: يُدخله العضو في خانة «رمز الدعوة» عند طلب الحساب، فيُفعَّل حسابه ويدخل إلى الفريق مباشرة دون انتظار موافقة المدير.",
       "عند كتابة مهمة جديدة، اختر لمن تذهب: لعضو بعينه من الفريق أو للجميع.",
@@ -5339,6 +5299,17 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     ]
   },
   {
+    "title": "١٣. الإعدادات",
+    "steps": [
+      "اضغط زر «الإعدادات» في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
+      "من الإعدادات تختار وضع الاستعمال: «عرض ساهل» للاطّلاع على اليوم والمهام، أو «الترتيب» لإضافة الموكّلين والملفات والمواعيد وتعديلها.",
+      "من الإعدادات أيضًا: «المكتب والفريق» لإضافة الأعضاء وإسناد المهام، و«دليل الاستعمال»، و«شروط الاستعمال وحماية البيانات».",
+      "لتغيير كلمة سرك اضغط «بدل كلمة السر ديالي» داخل الإعدادات، وأدخل كلمة السر الحالية ثم الجديدة.",
+      "إدارة الحسابات (الموافقة على الطلبات، التوقيف، تتبع الاشتراك) تظهر في الإعدادات للمدير وحده.",
+      "للخروج من الحساب اضغط «خروج» في أسفل الإعدادات. يبقى الحساب مفتوحًا على الهاتف حتى تخرج بنفسك."
+    ]
+  },
+  {
     "title": "أسئلة شائعة",
     "steps": [
       "لا أستطيع الدخول بعد طلب الحساب؟ الحساب ينتظر موافقة المدير أولًا؛ تواصل معه لتفعيله.",
@@ -5348,9 +5319,9 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "هل يُحفظ جديد الملف تلقائيًا؟ لا. يعرض التطبيق اقتراحًا، ولا يُحفظ إلا بعد مراجعتك وضغطك زر الحفظ.",
       "ماذا يرى الموكّل في رابطه الخاص؟ جديد ملفه فقط، دون أي بيانات شخصية أو داخلية.",
       "هل يعمل التطبيق دون اتصال؟ لا، يحتاج إلى الاتصال بالإنترنت لتصل البيانات والتحديثات وتبقى الحسابات محمية.",
-      "نسيت كلمة السر؟ تواصل مع المدير ليعيد تعيينها لك.",
+      "نسيت كلمة السر؟ تواصل مع المدير ليعيد تعيينها لك. أما تغييرها بنفسك فمن «الإعدادات» ثم «بدل كلمة السر ديالي».",
       "ماذا يحدث إن لم أجدّد الاشتراك؟ يُوقَف الدخول إلى الحساب، لكن البيانات لا تُحذف وتبقى محفوظة، ويعود الحساب للعمل عند الأداء.",
-      "كيف يدخل الكاتب إلى مكتب المحامي؟ ينشئ له صاحب المكتب حسابًا من «المكتب والفريق»، أو يرسل إليه رمز دعوة يُدخله عند طلب الحساب.",
+      "كيف يدخل الكاتب إلى مكتب المحامي؟ ينشئ له صاحب المكتب حسابًا من «الإعدادات» ثم «المكتب والفريق»، أو يرسل إليه رمز دعوة يُدخله عند طلب الحساب.",
       "هل يرى العضو بياناته الشخصية أم بيانات المكتب؟ أثناء عضويته يرى بيانات المكتب فقط، وبياناته الشخصية تبقى محفوظة وتعود إليه إذا غادر الفريق.",
       "ماذا يحدث إذا حذف صاحب المكتب عضوًا؟ تنقطع صلة العضو بالمكتب فورًا ولا يعود يرى مهامه ولا ملفاته.",
       "عاد موكّل قديم بعد سنوات وطلب وثائقه؟ ادخل «أرشيف الموكّلين» وابحث باسمه أو بسنة الوثيقة أو برقم الملف، وستظهر وثائقه المصنفة فورًا.",
@@ -6175,7 +6146,7 @@ function AdminPanel({
   );
 }
 
-/** Own password change, shown in the arrange view. */
+/** Own password change, shown in the settings page. */
 function ChangePasswordCard({ token }: { token: string }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -6222,6 +6193,232 @@ function ChangePasswordCard({ token }: { token: string }) {
         </button>
       </form>
     </details>
+  );
+}
+
+
+/** صفحة «الإعدادات»: كتجمع كل ما ماشي خدمة يومية (وضع الاستعمال،
+ *  كلمة السر، الفريق، الحسابات للمدير، الدليل، الشروط، الخروج)
+ *  باش الصفحة الرئيسية والهيدر يبقى عندهم شانهم وغير الخدمة
+ *  المهمة تبان فيهم. الصلاحيات ما تبدلاتش: الحسابات للمدير وحده. */
+function SettingsPage({
+  data,
+  token,
+  mode,
+  switchMode,
+  onClose,
+  onOpenAdmin,
+  onOpenTeam,
+  onOpenGuide,
+  onOpenTerms,
+  onLogout,
+  logoutPending,
+}: {
+  data: Data;
+  token: string;
+  mode: Mode;
+  switchMode: (m: Mode) => void;
+  onClose: () => void;
+  onOpenAdmin: () => void;
+  onOpenTeam: () => void;
+  onOpenGuide: () => void;
+  onOpenTerms: () => void;
+  onLogout: () => void;
+  logoutPending: boolean;
+}) {
+  const arrange = mode === "arrange";
+  const rowCls =
+    "flex min-h-16 w-full items-center gap-3.5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] ps-5 pe-4 py-3.5 text-start";
+  const rows: {
+    key: string;
+    icon: string;
+    title: string;
+    desc: string;
+    badge?: number;
+    badgeLabel?: string;
+    onClick: () => void;
+  }[] = [
+    {
+      key: "team",
+      icon: I.users,
+      title: "المكتب والفريق",
+      desc:
+        data.office && !data.office.isOwner
+          ? `انت ${TEAM_ROLE_LABEL[data.office.myRole]} في مكتب ${data.office.ownerName} · ${data.office.members.length} في الفريق`
+          : (data.office?.members.length ?? 1) > 1
+            ? `${data.office!.members.length} في الفريق · أسند المهام لكل واحد وتابع شنو سالا`
+            : "زيد الكاتب ولا الفريق ديالك، وأسند المهام لكل واحد بلا ما تعيط ليه",
+      badge: (data.office?.members.length ?? 1) > 1 ? data.office!.members.length : undefined,
+      badgeLabel: "أعضاء الفريق",
+      onClick: onOpenTeam,
+    },
+    ...(data.isAdmin
+      ? [
+          {
+            key: "accounts",
+            icon: I.users,
+            title: "الحسابات",
+            desc: "الموافقة على طلبات الحساب، التوقيف، كلمات السر وتتبع الاشتراك",
+            badge: data.pendingCount > 0 ? data.pendingCount : undefined,
+            badgeLabel: "طلبات كيتسناو الموافقة",
+            onClick: onOpenAdmin,
+          },
+        ]
+      : []),
+    {
+      key: "guide",
+      icon: I.book,
+      title: "دليل الاستعمال",
+      desc: "شرح كيفية استعمال التطبيق خطوة بخطوة، من طلب الحساب إلى رابط الموكّل",
+      onClick: onOpenGuide,
+    },
+    {
+      key: "terms",
+      icon: I.file,
+      title: "شروط الاستعمال وحماية البيانات",
+      desc: "طبيعة الخدمة واستقلاليتها، وكيفاش كتحمى بيانات الموكّلين",
+      onClick: onOpenTerms,
+    },
+  ];
+  return (
+    <div
+      dir="rtl"
+      lang="ar"
+      className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="الإعدادات"
+    >
+      <div className="mx-auto max-w-2xl px-4 pb-safe pt-safe">
+        <div className="flex items-center justify-between gap-3 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex min-h-12 items-center gap-2 text-lg font-bold text-[var(--brass)]"
+          >
+            <Icon d={I.back} size={22} /> رجوع
+          </button>
+        </div>
+        <div className="dalil-title-row relative mx-auto w-full max-w-2xl">
+          <CrownImg className="dalil-crown-header dalil-crown-side-start" />
+          <p className="text-xl font-extrabold text-[var(--text)]">دليل المحامي والكتّاب</p>
+          <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
+        </div>
+        <h1 className="mt-3 text-center text-3xl font-bold text-[var(--text)]">الإعدادات</h1>
+        {data.account && (
+          <p className="mt-2 text-center text-lg text-[var(--dim)]">
+            {data.account.name} · {professionLabel(data.account.profession)}
+            {data.account.role === "admin" ? " · مدير" : ""}
+            {data.office && !data.office.isOwner
+              ? ` · ${TEAM_ROLE_LABEL[data.office.myRole]} في مكتب ${data.office.ownerName}`
+              : ""}
+          </p>
+        )}
+
+        {data.isAdmin && data.pendingCount > 0 && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="mt-5 block w-full rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-center text-base font-bold text-[var(--text)]"
+          >
+            كاينين {data.pendingCount} طلبات حساب كيتسناو الموافقة ديالك — برك هنا
+          </button>
+        )}
+        {data.isAdmin && data.legacyUnclaimed && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="mt-3 block w-full rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-center text-base font-bold text-[var(--text)]"
+          >
+            الخدمة القديمة باقي ما تعينات لحتى حساب — برك هنا باش تعينها لصاحبها
+          </button>
+        )}
+
+        <section className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h2 className="text-xl font-bold text-[var(--text)]">وضع الاستعمال</h2>
+          <div
+            className="mt-3 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-1"
+            role="group"
+            aria-label="وضع الاستعمال"
+          >
+            <button
+              type="button"
+              aria-pressed={mode === "simple"}
+              onClick={() => switchMode("simple")}
+              className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${
+                mode === "simple"
+                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                  : "text-[var(--dim)]"
+              }`}
+            >
+              عرض ساهل
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "arrange"}
+              onClick={() => switchMode("arrange")}
+              className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${
+                mode === "arrange"
+                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                  : "text-[var(--dim)]"
+              }`}
+            >
+              الترتيب
+            </button>
+          </div>
+          <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
+            {arrange
+              ? "وضع الترتيب: زيد وعدل الموكّلين والملفات والمواعيد ديالك."
+              : "كلشي مرتب واجد: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
+          </p>
+        </section>
+
+        <div className="mt-5 flex flex-col gap-3">
+          {rows.map((r) => (
+            <button key={r.key} type="button" onClick={r.onClick} className={rowCls}>
+              <span className="shrink-0 text-[var(--brass)]">
+                <Icon d={r.icon} size={30} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2 text-lg font-bold text-[var(--text)]">
+                  {r.title}
+                  {r.badge !== undefined && (
+                    <span
+                      aria-label={`${r.badge} ${r.badgeLabel ?? ""}`}
+                      className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white"
+                    >
+                      {r.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="block text-base text-[var(--dim)]">{r.desc}</span>
+              </span>
+              <span className="shrink-0 text-[var(--dim)]">
+                <Icon d={I.chevL} size={22} />
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-5">
+          <ChangePasswordCard token={token} />
+        </div>
+
+        <button
+          type="button"
+          onClick={onLogout}
+          disabled={logoutPending}
+          className="flex min-h-14 w-full items-center justify-center gap-2 rounded-full border-2 border-[var(--danger)] bg-[var(--danger-bg)] px-5 text-lg font-extrabold text-[var(--danger)] disabled:opacity-50"
+        >
+          <Icon d={I.lock} size={22} /> خروج
+        </button>
+        <p className="mx-auto mt-4 max-w-md text-center text-sm leading-relaxed text-[var(--dim)]">
+          هاد التطبيق أداة مساعدة مستقلة لتنظيم المكتب، ما كيمثلش وزارة العدل ولا
+          المحاكم. الروابط الخارجية كتحل المصدر الرسمي مباشرة.
+        </p>
+        <div className="pb-12" />
+      </div>
+    </div>
   );
 }
 
@@ -6356,6 +6553,7 @@ export function App() {
     }
   });
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showTeam, setShowTeam] = useState(false);
@@ -6418,6 +6616,7 @@ export function App() {
     mutationFn: () => api.logout({ token }),
     onSuccess: () => {
       setShowAdmin(false);
+      setShowSettings(false);
       setOpenCaseId(null);
       setOpenClientId(null);
       saveToken("");
@@ -6471,8 +6670,6 @@ export function App() {
           setOpenClientId(null);
           setTab(t);
         },
-        openGuide: () => setShowGuide(true),
-        openTeam: () => setShowTeam(true),
       }
     : null;
 
@@ -6517,102 +6714,23 @@ export function App() {
                   : ""}
               </span>
             </p>
-            <div className="dalil-scroll-x flex max-w-full gap-1.5 overflow-x-auto pb-0.5">
-              {data.isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setShowAdmin(true)}
-                  className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              aria-label="الإعدادات"
+              className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
+            >
+              <Icon d={I.settings} size={20} /> الإعدادات
+              {data.isAdmin && data.pendingCount > 0 && (
+                <span
+                  aria-label={`${data.pendingCount} طلبات كيتسناو الموافقة`}
+                  className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white"
                 >
-                  <Icon d={I.users} size={20} /> الحسابات
-                  {data.pendingCount > 0 && (
-                    <span
-                      aria-label={`${data.pendingCount} طلبات كيتسناو الموافقة`}
-                      className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white"
-                    >
-                      {data.pendingCount}
-                    </span>
-                  )}
-                </button>
+                  {data.pendingCount}
+                </span>
               )}
-              <button
-                type="button"
-                onClick={() => setShowTeam(true)}
-                className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
-              >
-                <Icon d={I.users} size={20} /> الفريق
-                {(data.office?.members.length ?? 1) > 1 && (
-                  <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--brass)] px-1 text-sm font-bold text-white">
-                    {data.office!.members.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTerms(true)}
-                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
-              >
-                <Icon d={I.file} size={20} /> الشروط والبيانات
-              </button>
-              <button
-                type="button"
-                onClick={() => logout.mutate()}
-                disabled={logout.isPending}
-                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
-              >
-                <Icon d={I.lock} size={20} /> خروج
-              </button>
-            </div>
+            </button>
           </div>
-        )}
-        <div
-          className="mx-auto mt-1.5 grid max-w-2xl grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1"
-          role="group"
-          aria-label="وضع الاستعمال"
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "simple"}
-            onClick={() => switchMode("simple")}
-            className={`min-h-11 rounded-xl px-3 py-1.5 text-base font-bold ${
-              mode === "simple" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"
-            }`}
-          >
-            عرض ساهل
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "arrange"}
-            onClick={() => switchMode("arrange")}
-            className={`min-h-11 rounded-xl px-3 py-1.5 text-base font-bold ${
-              mode === "arrange" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"
-            }`}
-          >
-            الترتيب
-          </button>
-        </div>
-        <p className="mx-auto mt-1 max-w-2xl text-center text-sm leading-snug text-[var(--dim)]">
-          {arrange
-            ? "وضع الترتيب: زيد وعدل الموكّلين والملفات والمواعيد ديالك."
-            : "كلشي مرتب واجد: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
-        </p>
-        {data?.isAdmin && data.legacyUnclaimed && (
-          <button
-            type="button"
-            onClick={() => setShowAdmin(true)}
-            className="mx-auto mt-2 block w-full max-w-2xl rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-center text-base font-bold text-[var(--text)]"
-          >
-            الخدمة القديمة باقي ما تعينات لحتى حساب — برك هنا باش تعينها لصاحبها
-          </button>
-        )}
-        {data?.isAdmin && data.pendingCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setShowAdmin(true)}
-            className="mx-auto mt-2 block w-full max-w-2xl rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-center text-base font-bold text-[var(--text)]"
-          >
-            كاينين {data.pendingCount} طلبات حساب كيتسناو الموافقة ديالك — برك هنا
-          </button>
         )}
         {/* Tab bar lives in the sticky header, not pinned to the page
             bottom: the shell's own tab bar overlays the bottom of the
@@ -6671,9 +6789,6 @@ export function App() {
         )}
         {vp && data && (
           <>
-            {arrange && !openCase && !openClient && tab === "today" && (
-              <ChangePasswordCard token={token} />
-            )}
             {openCase ? (
               <CaseDetail vp={vp} caseRow={openCase} onBack={() => setOpenCaseId(null)} />
             ) : openClient ? (
@@ -6695,14 +6810,7 @@ export function App() {
             )}
           </>
         )}
-        <button
-          type="button"
-          onClick={() => setShowTerms(true)}
-          className="mx-auto mt-10 flex min-h-12 items-center justify-center gap-2 text-base font-bold text-[var(--brass)] underline"
-        >
-          <Icon d={I.file} size={20} /> شروط الاستعمال وحماية البيانات
-        </button>
-        <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-[var(--dim)]">
+        <p className="mx-auto mt-10 max-w-md text-center text-sm leading-relaxed text-[var(--dim)]">
           هاد التطبيق أداة مساعدة مستقلة لتنظيم المكتب، ما كيمثلش وزارة العدل ولا
           المحاكم. الروابط الخارجية كتحل المصدر الرسمي مباشرة.
         </p>
@@ -6720,6 +6828,21 @@ export function App() {
       )}
 
 
+      {showSettings && data?.account && (
+        <SettingsPage
+          data={data}
+          token={token}
+          mode={mode}
+          switchMode={switchMode}
+          onClose={() => setShowSettings(false)}
+          onOpenAdmin={() => setShowAdmin(true)}
+          onOpenTeam={() => setShowTeam(true)}
+          onOpenGuide={() => setShowGuide(true)}
+          onOpenTerms={() => setShowTerms(true)}
+          onLogout={() => logout.mutate()}
+          logoutPending={logout.isPending}
+        />
+      )}
       {showTerms && <TermsPage onClose={() => setShowTerms(false)} />}
       {showGuide && <GuidePage onClose={() => setShowGuide(false)} />}
       {showTeam && data && vp && (
