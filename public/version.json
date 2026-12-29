@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
+  "versionCode": 6,
+  "versionName": "1.5",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "تصليح زر Mahakim.ma: كيفتح سيت المحكمة دائماً، داخل الابليكاسيو ولا في المتصفح كبديل"
+  "notes": "تصليح شاشة محاكم البيضاء: إعدادات WebView كاملة، الدخول من الرئيسية ثم تتبع الملف، وزر إعادة محاولة/فتح في المتصفح إلا ما تحملش"
 }
