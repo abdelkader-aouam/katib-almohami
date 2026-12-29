@@ -548,7 +548,7 @@ function Sheet({
 }) {
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-[var(--bg)] px-5 pb-safe pt-4">
+      <div className="max-h-[100dvh] w-full max-w-xl overflow-y-auto scroll-pb-44 rounded-t-3xl bg-[var(--bg)] px-5 pb-[calc(9rem+env(safe-area-inset-bottom))] pt-4">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-2xl font-bold text-[var(--text)]">{title}</h2>
           <button
@@ -562,7 +562,7 @@ function Sheet({
         </div>
         {/* Extra bottom room so the last buttons clear the shell's own tab
             bar, which overlays the page bottom on phones. */}
-        <div className="pb-24">{children}</div>
+        <div className="pb-10">{children}</div>
       </div>
     </div>
   );
@@ -944,17 +944,22 @@ function CaseForm({
       <Field label="المحكمة (الابتدائية، الاستئنافية، التجارية… كل وحدة في بلاصتها)">
         <CourtPicker ariaLabel="المحكمة" value={court} onChange={setCourt} />
       </Field>
-      <Field label="رقم الملف الكامل في محاكم (الرقم / الرمز / السنة)">
-        <div className="grid grid-cols-3 gap-2" dir="ltr">
-          <input aria-label="الرقم الترتيبي ديال الملف" className={`${inputCls} text-center`} inputMode="numeric" placeholder="الرقم" value={caseSeq} onChange={(e) => setCaseSeq(e.target.value.replace(/\D/g, ""))} />
-          <input aria-label="رمز الملف" className={`${inputCls} text-center`} inputMode="numeric" placeholder="الرمز" value={caseCode} onChange={(e) => setCaseCode(e.target.value.replace(/\D/g, ""))} />
-          <input aria-label="سنة الملف" className={`${inputCls} text-center`} inputMode="numeric" maxLength={4} placeholder="السنة" value={caseYear} onChange={(e) => setCaseYear(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+      <Field label="رقم الملف الكامل في محاكم">
+        <div className="grid grid-cols-3 gap-2">
+          <label className="flex flex-col gap-1 text-base font-bold text-[var(--text)]">الرقم
+            <input aria-label="الرقم الترتيبي ديال الملف" dir="ltr" className={`${inputCls} text-center`} inputMode="numeric" placeholder="125" value={caseSeq} onChange={(e) => setCaseSeq(e.target.value.replace(/\D/g, ""))} />
+          </label>
+          <label className="flex flex-col gap-1 text-base font-bold text-[var(--text)]">الرمز
+            <input aria-label="رمز الملف" dir="ltr" className={`${inputCls} text-center`} inputMode="numeric" placeholder="1201" value={caseCode} onChange={(e) => setCaseCode(e.target.value.replace(/\D/g, ""))} />
+          </label>
+          <label className="flex flex-col gap-1 text-base font-bold text-[var(--text)]">السنة
+            <input aria-label="سنة الملف" dir="ltr" className={`${inputCls} text-center`} inputMode="numeric" maxLength={4} placeholder="2026" value={caseYear} onChange={(e) => setCaseYear(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+          </label>
         </div>
-        {caseSeq && caseCode && caseYear && (
-          <p className="mt-1 text-base font-semibold text-[var(--dim)]" dir="ltr">
-            {caseSeq}/{caseCode}/{caseYear}
-          </p>
-        )}
+        <p className="mt-1 text-base font-semibold text-[var(--dim)]">
+          مثال: <span dir="ltr">125 / 1201 / 2026</span>
+          {caseSeq && caseCode && caseYear ? <> · الرقم ديالك: <span dir="ltr">{caseSeq}/{caseCode}/{caseYear}</span></> : null}
+        </p>
       </Field>
       <Field label="الخصم">
         <input {...FIELDS.saveCase.opponent} aria-label="الخصم" className={inputCls} value={opponent} onChange={(e) => setOpponent(e.target.value)} />
@@ -1362,7 +1367,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-12 items-center gap-1 rounded-full bg-[var(--brass-bg)] px-4 text-base font-bold text-[var(--brass)]"
+      className="flex min-h-12 shrink-0 items-center gap-1 rounded-full border-2 border-[var(--brass-bright)] bg-[var(--accent)] px-4 text-base font-bold text-[var(--on-accent)] shadow-sm"
     >
       <Icon d={I.plus} size={20} /> {label}
     </button>
@@ -1490,7 +1495,7 @@ function TodayView({ vp }: { vp: VP }) {
           <div className="mt-3 flex flex-col gap-3">
             {vp.arrange && (
               <button type="button" className={ghostBtn} onClick={() => vp.setSheet({ kind: "case" })}>
-                <Icon d={I.plus} /> زيد أول ملف
+                <Icon d={I.plus} /> زيد أول ملف ليك
               </button>
             )}
           </div>
@@ -1911,56 +1916,27 @@ function CasesView({ vp }: { vp: VP }) {
           </button>
         ))}
       </div>
-      <p className="mt-4 text-sm font-semibold text-[var(--dim)]">المحكمة</p>
-      <div className="mt-1 grid grid-cols-3 gap-2" role="group" aria-label="نوع المحكمة">
-        <button
-          type="button"
-          aria-label="ملفات المحاكم كاملين"
-          aria-pressed={courtFilter === "all"}
-          onClick={() => setCourtFilter("all")}
-          className={`flex min-h-12 flex-col items-center justify-center rounded-2xl px-1 py-1 text-base font-bold leading-tight ${
-            courtFilter === "all"
-              ? "bg-[var(--accent)] text-[var(--on-accent)]"
-              : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
-          }`}
-        >
-          الكل
-          <span className="text-sm font-semibold opacity-75">{vp.data.cases.length}</span>
-        </button>
-        {COURT_GROUPS.map((group) => (
-          <button
-            key={group.key}
-            type="button"
-            aria-label={`ملفات ${group.label}`}
-            aria-pressed={courtFilter === group.key}
-            onClick={() => setCourtFilter(group.key)}
-            className={`flex min-h-12 flex-col items-center justify-center rounded-2xl px-1 py-1 text-base font-bold leading-tight ${
-              courtFilter === group.key
-                ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
-            }`}
-          >
-            {group.shortLabel}
-            <span className="text-sm font-semibold opacity-75">
-              {courtCounts.get(group.key) ?? 0}
-            </span>
-          </button>
-        ))}
-      </div>
+      <Field label="المحكمة">
+        <select aria-label="نوع المحكمة" className={inputCls} value={courtFilter} onChange={(e) => setCourtFilter(e.target.value as "all" | CourtKind)}>
+          <option value="all">كل المحاكم ({vp.data.cases.length})</option>
+          {COURT_GROUPS.map((group) => (
+            <option key={group.key} value={group.key}>{group.label} ({courtCounts.get(group.key) ?? 0})</option>
+          ))}
+        </select>
+      </Field>
       <div className="mt-4 flex flex-col gap-3">
         {list.map((c) => (
           <CaseCard key={c.id} vp={vp} caseRow={c} />
         ))}
         {list.length === 0 && (
-          <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
-            {vp.data.cases.length === 0
-              ? vp.arrange
-                ? "مازال ما كاين حتى ملف. زيد أول ملف بالزر اللي الفوق."
-                : "مازال ما كاين حتى ملف مرتب."
-              : courtFilter !== "all" && !q.trim()
-                ? "ما كاين حتى ملف في هاد النوع ديال المحاكم."
-                : "ما لقينا حتى ملف بهاد القلب."}
-          </p>
+          <div className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
+            <p>{vp.data.cases.length === 0 ? "مازال ما كاين حتى ملف." : courtFilter !== "all" && !q.trim() ? "ما كاين حتى ملف في هاد النوع ديال المحاكم." : "ما لقينا حتى ملف بهاد القلب."}</p>
+            {vp.data.cases.length === 0 && vp.arrange && (
+              <button type="button" className={`${primaryBtn} mx-auto mt-4`} onClick={() => vp.setSheet({ kind: "case" })}>
+                <Icon d={I.plus} /> زيد أول ملف ليك
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -4201,8 +4177,7 @@ function TemplatePickerList({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-base font-semibold text-[var(--dim)]">
-        {TEMPLATES.length} نموذج واجد ديال المحكمة والإدارات. اختار النموذج، ومن بعد اختار
-        الموكّل وغادي يعمر بوحدو بالبيانات ديالو.
+        {TEMPLATES.length} نموذج مساعد على الصياغة. اختار النموذج والموكّل، وراجع الوثيقة قبل التوقيع ولا الإيداع.
       </p>
       <div className="relative">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
@@ -4211,7 +4186,7 @@ function TemplatePickerList({
         <input
           aria-label="قلب في النماذج"
           className={`${inputCls} pr-12`}
-          placeholder="قلب: حجز، نفقة، شهادة، كراء، استئناف…"
+          placeholder="قلب: حجز، نفقة، كراء…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -4222,6 +4197,22 @@ function TemplatePickerList({
   );
 }
 
+
+
+function FirstTimeIntro({ id, children }: { id: string; children: ReactNode }) {
+  const key = `dalil-intro-${id}`;
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) !== "seen"; } catch { return true; } });
+  const close = () => { setOpen(false); try { localStorage.setItem(key, "seen"); } catch {} };
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} className="mt-2 text-base font-bold text-[var(--brass)]">شنو هاد الصفحة؟</button>
+  );
+  return (
+    <div className="mt-2 rounded-2xl bg-[var(--brass-bg)] px-4 py-3">
+      <p className="text-lg text-[var(--text)]">{children}</p>
+      <button type="button" onClick={close} className="mt-2 min-h-11 rounded-full bg-[var(--surface)] px-4 text-base font-bold text-[var(--brass)]">فهمت، خبي الشرح</button>
+    </div>
+  );
+}
 
 /* ---------- أرشيف الموكّلين ----------
    الموكّل يمشي ويرجع بعد سنين: كل وثيقة مصورة/PDF محفوظة عند صاحبها
@@ -4296,10 +4287,7 @@ function ArchiveView({ vp }: { vp: VP }) {
           <AddButton label="زيد وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
         )}
       </div>
-      <p className="mt-2 text-lg text-[var(--dim)]">
-        وثائق كل موكّل محفوظة ومصنفة بالنوع والسنة والملف. الموكّل رجع بعد سنين؟ قلب بالاسم ولا
-        رقم الملف ولا النوع ولا السنة ولا كلمة في العنوان، وغادي تلقاها في ثواني.
-      </p>
+      <FirstTimeIntro id="archive">وثائق كل موكّل محفوظة ومصنفة بالنوع والسنة والملف. الموكّل رجع بعد سنين؟ قلب بالاسم ولا رقم الملف ولا النوع ولا السنة ولا كلمة في العنوان، وغادي تلقاها في ثواني.</FirstTimeIntro>
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
         <div className="dalil-navy-card rounded-3xl px-2 py-4">
@@ -4325,7 +4313,7 @@ function ArchiveView({ vp }: { vp: VP }) {
         <input
           aria-label="قلب في أرشيف الموكّلين"
           className={`${inputCls} pr-12`}
-          placeholder="قلب: اسم الموكّل، رقم الملف، حكم، 2019، عقد الكراء…"
+          placeholder="قلب بالاسم ولا السنة…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -4544,11 +4532,7 @@ function DocumentsView({ vp }: { vp: VP }) {
           <AddButton label="صور وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
         )}
       </div>
-      <p className="mt-2 text-lg text-[var(--dim)]">
-        {TEMPLATES.length} نموذج واجد ديال المحكمة والإدارات بالشكل الرسمي: قلب على الورقة اللي
-        محتاج، اختار الموكّل وغادي تعمر بوحدها، ووثائق كل موكّل مصورة ومجموعة عندو في أوراق
-        مرتبة.
-      </p>
+      <FirstTimeIntro id="docs">{TEMPLATES.length} نموذج مساعد على الصياغة، ماشي وثائق رسمية صادرة عن المحكمة ولا الإدارة. قلب على الورقة، اختار الموكّل وغادي تعمر ببياناتو، وراجعها مزيان قبل التوقيع ولا الإيداع؛ المسؤولية على المستعمل. آخر تحديث للنماذج: 29 دجنبر 2026.</FirstTimeIntro>
 
       <div className="relative mt-4">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
@@ -4557,7 +4541,7 @@ function DocumentsView({ vp }: { vp: VP }) {
         <input
           aria-label="قلب في الوثائق"
           className={`${inputCls} pr-12`}
-          placeholder="قلب: حجز، نفقة، شهادة سكنى، كراء، ولا اسم الموكّل…"
+          placeholder="قلب: حجز، نفقة، كراء…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -5188,7 +5172,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "ادخل إلى تبويب «الملفات»، ثم اضغط «أضف ملفًا».",
       "اختر الموكّل، أو أنشئ موكّلًا جديدًا أثناء إضافة الملف.",
       "أدخل موضوع القضية والخصم ونوع الملف والمحكمة والحالة.",
-      "أدخل رقم الملف الكامل كما هو في المحكمة، بصيغة: الرقم التسلسلي / الرمز / السنة، مثال: 458/1201/2026.",
+      "أدخل رقم الملف الكامل كما هو في المحكمة، بصيغة: الرقم التسلسلي / الرمز / السنة، مثال: 125 / 1201 / 2026.",
       "أضف تاريخ أول جلسة إن كان معروفًا، ثم احفظ.",
       "رقم الملف الكامل مهم: به يملأ التطبيق خانات البحث في بوابة محاكم تلقائيًا."
     ]
@@ -5233,8 +5217,8 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "ابحث عن النموذج المطلوب أو تصفّح الأصناف: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود وغيرها.",
       "اختر النموذج واملأ خاناته؛ تُملأ بيانات الموكّل والملف تلقائيًا متى اخترتهما.",
       "احفظ الوثيقة المملوءة تحت اسم الموكّل للرجوع إليها لاحقًا.",
-      "اطبع الوثيقة على ورق A4 بالشكل الرسمي، أو انسخ نصها.",
-      "تنبيه: النماذج وسائل مساعدة على الصياغة فقط. راجع كل وثيقة وتحقّق من ملاءمتها للقضية وللقانون قبل التوقيع أو الإيداع، فالمسؤولية على من ملأها وأودعها. الشهادات الرسمية تصدر فقط عن الإدارات والمحاكم المختصة."
+      "اطبع الوثيقة على ورق A4 أو انسخ نصها، وراجعها جيدًا قبل التوقيع أو الإيداع.",
+      "تنبيه: النماذج وسائل مساعدة على الصياغة فقط، وليست وثائق رسمية صادرة عن المحكمة أو الإدارة. آخر تحديث للنماذج: 29 دجنبر 2026. راجع كل وثيقة وتحقّق من ملاءمتها للقضية وللقانون قبل التوقيع أو الإيداع، فالمسؤولية على من ملأها وأودعها. الشهادات الرسمية تصدر فقط عن الإدارات والمحاكم المختصة."
     ]
   },
   {
@@ -5270,7 +5254,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "title": "١١. المكتب والفريق وإسناد المهام",
     "steps": [
       "كل حساب هو صاحب مكتبه: بياناته (الموكّلين والملفات والمهام) هي بيانات المكتب.",
-      "لإضافة الفريق، اضغط «الإعدادات» في أعلى الشاشة، ثم «المكتب والفريق».",
+      "لإضافة الفريق، اضغط أيقونة الإعدادات ⚙ في أعلى الشاشة، ثم «المكتب والفريق».",
       "يمكن لصاحب المكتب إنشاء حساب لكل عضو (كاتب أو مساعد أو محامٍ متدرب) باسم دخول وكلمة سر خاصين به، أو إرسال رمز دعوة إليه.",
       "رمز الدعوة صالح سبعة أيام ولاستعمال واحد: يُدخله العضو في خانة «رمز الدعوة» عند طلب الحساب، فيُفعَّل حسابه ويدخل إلى الفريق مباشرة دون انتظار موافقة المدير.",
       "عند كتابة مهمة جديدة، اختر لمن تذهب: لعضو بعينه من الفريق أو للجميع.",
@@ -5301,7 +5285,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
   {
     "title": "١٣. الإعدادات",
     "steps": [
-      "اضغط زر «الإعدادات» في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
+      "اضغط أيقونة الإعدادات ⚙ في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
       "من الإعدادات تختار وضع الاستعمال: «تعديل» هو الوضع الافتراضي، وبه تدير عملك بنفسك وتضيف الموكّلين والملفات والمواعيد وتعدّلها وتتحمّل نتيجة أعمالك؛ أما «مشاهدة» فهو اختيار للاطّلاع على اليوم والمهام فقط.",
       "من الإعدادات أيضًا: «المكتب والفريق» لإضافة الأعضاء وإسناد المهام، و«دليل الاستعمال»، و«شروط الاستعمال وحماية البيانات».",
       "لتغيير كلمة سرك اضغط «بدل كلمة السر ديالي» داخل الإعدادات، وأدخل كلمة السر الحالية ثم الجديدة.",
@@ -6385,7 +6369,7 @@ function SettingsPage({
                   {r.badge !== undefined && (
                     <span
                       aria-label={`${r.badge} ${r.badgeLabel ?? ""}`}
-                      className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white"
+                      className="absolute -end-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white"
                     >
                       {r.badge}
                     </span>
@@ -6718,9 +6702,9 @@ export function App() {
               type="button"
               onClick={() => setShowSettings(true)}
               aria-label="الإعدادات"
-              className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
+              className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
             >
-              <Icon d={I.settings} size={20} /> الإعدادات
+              <Icon d={I.settings} size={24} />
               {data.isAdmin && data.pendingCount > 0 && (
                 <span
                   aria-label={`${data.pendingCount} طلبات كيتسناو الموافقة`}
@@ -6736,7 +6720,7 @@ export function App() {
             bottom: the shell's own tab bar overlays the bottom of the
             screen on phones and hid it there. */}
         <nav aria-label="التنقل" className="mx-auto mt-1.5 max-w-2xl border-t border-[var(--border)]">
-          <div className="dalil-scroll-x flex overflow-x-auto">
+          <div className="dalil-scroll-x flex snap-x overflow-x-auto px-1">
             {TABS.map((t) => {
               const active = tab === t.key && !openCase && !openClient;
               const openTasks =
@@ -6754,7 +6738,7 @@ export function App() {
                     setTab(t.key);
                     e.currentTarget.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
                   }}
-                  className={`relative flex min-h-12 min-w-[3.6rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-1 py-1 text-sm font-bold ${
+                  className={`relative flex min-h-12 min-w-[4.4rem] flex-1 shrink-0 snap-start flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-2 py-1 text-sm font-bold ${
                     active ? "bg-[var(--brass-bg)] text-[var(--brass)]" : "text-[var(--dim)]"
                   }`}
                 >
@@ -6816,16 +6800,7 @@ export function App() {
         </p>
       </main>
 
-      {arrange && vp && (
-        <button
-          type="button"
-          aria-label="زيد شي حاجة جديدة"
-          onClick={() => setSheet({ kind: "addMenu" })}
-          className="bottom-safe-fab fixed left-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--brass)] text-white shadow-lg"
-        >
-          <Icon d={I.plus} size={32} />
-        </button>
-      )}
+{/* زر + العائم تحيد: كل صفحة عندها زر إضافة ديالها، باش ما يغطيش الكتابة وما يكونش تكرار. */}
 
 
       {showSettings && data?.account && (
