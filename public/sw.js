@@ -1,6 +1,6 @@
-const CACHE = 'dalil-v21';
+const CACHE = 'dalil-v22';
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/style.css', '/app.js', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/crown.webp'])));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/style.css', '/app.js', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/scales.webp'])));
   self.skipWaiting();
 });
 self.addEventListener('activate', e => {
