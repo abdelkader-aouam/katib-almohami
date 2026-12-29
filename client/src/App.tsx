@@ -1300,6 +1300,7 @@ type VP = {
   data: Data;
   today: string;
   arrange: boolean;
+  switchToArrange: () => void;
   token: string;
   openCase: (id: number) => void;
   openClient: (id: number) => void;
@@ -1367,10 +1368,33 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-12 shrink-0 items-center gap-1 rounded-full border-2 border-[var(--brass-bright)] bg-[var(--accent)] px-4 text-base font-bold text-[var(--on-accent)] shadow-sm"
+      className="flex min-h-14 shrink-0 items-center gap-1 rounded-full border-2 border-[var(--brass-bright)] bg-[var(--accent)] px-5 text-lg font-bold text-[var(--on-accent)] shadow-sm"
     >
-      <Icon d={I.plus} size={20} /> {label}
+      <Icon d={I.plus} size={22} /> {label}
     </button>
+  );
+}
+
+/* في وضع المشاهدة أزرار الإضافة مخفية، لذلك كل صفحة فيها إضافة
+   كتبين هاد الرسالة مع زر تبديل مباشر، باش حتى زر ما يطير بلا تفسير. */
+function ViewModeNotice({ vp }: { vp: VP }) {
+  if (vp.arrange) return null;
+  return (
+    <div className="mt-4 flex flex-col gap-3 rounded-3xl border-2 border-[var(--brass)] bg-[var(--brass-bg)] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-lg font-bold text-[var(--text)]">
+        انت في وضع مشاهدة
+        <span className="block text-base font-semibold text-[var(--dim)]">
+          أزرار الإضافة والتعديل ما كتبانش في هاد الوضع.
+        </span>
+      </p>
+      <button
+        type="button"
+        onClick={vp.switchToArrange}
+        className="flex min-h-14 shrink-0 items-center justify-center gap-2 rounded-full border-2 border-[var(--brass-bright)] bg-[var(--accent)] px-5 text-lg font-bold text-[var(--on-accent)] shadow-sm"
+      >
+        بدّل لوضع تعديل
+      </button>
+    </div>
   );
 }
 
@@ -1654,6 +1678,7 @@ function PlanningView({ vp }: { vp: VP }) {
   return (
     <div>
       <h1 className="text-3xl font-bold text-[var(--text)]">التخطيط</h1>
+      <ViewModeNotice vp={vp} />
 
       <div className="mt-4 flex gap-2">
         {[
@@ -1880,6 +1905,7 @@ function CasesView({ vp }: { vp: VP }) {
         <h1 className="text-3xl font-bold text-[var(--text)]">الملفات</h1>
         {vp.arrange && <AddButton label="ملف جديد" onClick={() => vp.setSheet({ kind: "case" })} />}
       </div>
+      <ViewModeNotice vp={vp} />
       <div className="relative mt-4">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
           <Icon d={I.search} size={22} />
@@ -1961,6 +1987,7 @@ function ClientsView({ vp }: { vp: VP }) {
         <h1 className="text-3xl font-bold text-[var(--text)]">الموكّلين</h1>
         {vp.arrange && <AddButton label="موكّل جديد" onClick={() => vp.setSheet({ kind: "client" })} />}
       </div>
+      <ViewModeNotice vp={vp} />
       <div className="relative mt-4">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
           <Icon d={I.search} size={22} />
@@ -2008,13 +2035,24 @@ function ClientsView({ vp }: { vp: VP }) {
           );
         })}
         {list.length === 0 && (
-          <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
-            {vp.data.clients.length === 0
-              ? vp.arrange
-                ? "مازال ما كاين حتى موكّل. زيد أول موكّل بالزر اللي الفوق."
-                : "مازال ما كاين حتى موكّل مرتب."
-              : "ما لقينا حتى موكّل بهاد القلب."}
-          </p>
+          <div className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
+            <p>
+              {vp.data.clients.length === 0
+                ? vp.arrange
+                  ? "مازال ما كاين حتى موكّل."
+                  : "مازال ما كاين حتى موكّل مرتب."
+                : "ما لقينا حتى موكّل بهاد القلب."}
+            </p>
+            {vp.data.clients.length === 0 && vp.arrange && (
+              <button
+                type="button"
+                className={`${primaryBtn} mx-auto mt-4 min-h-14 px-6 text-lg`}
+                onClick={() => vp.setSheet({ kind: "client" })}
+              >
+                <Icon d={I.plus} size={22} /> موكّل جديد
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -2039,8 +2077,9 @@ function TasksView({ vp }: { vp: VP }) {
     <div>
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-[var(--text)]">المهام</h1>
-        <AddButton label="مهمة جديدة" onClick={() => vp.setSheet({ kind: "task" })} />
+        {vp.arrange && <AddButton label="مهمة جديدة" onClick={() => vp.setSheet({ kind: "task" })} />}
       </div>
+      <ViewModeNotice vp={vp} />
       {myTasks.length === 0 && (
         <p className="mt-6 rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
           مازال ما كاينة حتى مهمة. برك على «مهمة جديدة» وعمر شنو خاصك تدير، إمتى، وفين.
@@ -4287,6 +4326,7 @@ function ArchiveView({ vp }: { vp: VP }) {
           <AddButton label="زيد وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
         )}
       </div>
+      <ViewModeNotice vp={vp} />
       <FirstTimeIntro id="archive">وثائق كل موكّل محفوظة ومصنفة بالنوع والسنة والملف. الموكّل رجع بعد سنين؟ قلب بالاسم ولا رقم الملف ولا النوع ولا السنة ولا كلمة في العنوان، وغادي تلقاها في ثواني.</FirstTimeIntro>
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
@@ -4532,6 +4572,7 @@ function DocumentsView({ vp }: { vp: VP }) {
           <AddButton label="صور وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
         )}
       </div>
+      <ViewModeNotice vp={vp} />
       <FirstTimeIntro id="docs">{TEMPLATES.length} نموذج مساعد على الصياغة، ماشي وثائق رسمية صادرة عن المحكمة ولا الإدارة. قلب على الورقة، اختار الموكّل وغادي تعمر ببياناتو، وراجعها مزيان قبل التوقيع ولا الإيداع؛ المسؤولية على المستعمل. آخر تحديث للنماذج: 29 دجنبر 2026.</FirstTimeIntro>
 
       <div className="relative mt-4">
@@ -5286,7 +5327,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "title": "١٣. الإعدادات",
     "steps": [
       "اضغط أيقونة الإعدادات ⚙ في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
-      "من الإعدادات تختار وضع الاستعمال: «تعديل» هو الوضع الافتراضي، وبه تدير عملك بنفسك وتضيف الموكّلين والملفات والمواعيد وتعدّلها وتتحمّل نتيجة أعمالك؛ أما «مشاهدة» فهو اختيار للاطّلاع على اليوم والمهام فقط.",
+      "من الإعدادات تختار وضع الاستعمال: «تعديل» هو الوضع الافتراضي، وبه تدير عملك بنفسك وتضيف الموكّلين والملفات والمواعيد وتعدّلها وتتحمّل نتيجة أعمالك؛ أما «مشاهدة» فهو اختيار للاطّلاع فقط، وفيه تختفي أزرار الإضافة وتظهر رسالة «انت في وضع مشاهدة» مع زر «بدّل لوضع تعديل» للتبديل مباشرة.",
       "من الإعدادات أيضًا: «المكتب والفريق» لإضافة الأعضاء وإسناد المهام، و«دليل الاستعمال»، و«شروط الاستعمال وحماية البيانات».",
       "لتغيير كلمة سرك اضغط «بدل كلمة السر ديالي» داخل الإعدادات، وأدخل كلمة السر الحالية ثم الجديدة.",
       "إدارة الحسابات (الموافقة على الطلبات، التوقيف، تتبع الاشتراك) تظهر في الإعدادات للمدير وحده.",
@@ -6625,6 +6666,7 @@ export function App() {
         data,
         today,
         arrange,
+        switchToArrange: () => switchMode("arrange"),
         token,
         openCase: (id) => {
           setOpenClientId(null);
