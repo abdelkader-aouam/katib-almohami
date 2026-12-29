@@ -1,6 +1,6 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7",
+  "versionCode": 9,
+  "versionName": "1.8",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "العنوان ولى «تتبع ملفات القضايا» في البطاقة والزر وشاشة المحكمة الداخلية"
+  "notes": "تصليح شاشة تتبع ملفات القضايا: تشخيص ظاهر وفتح تلقائي في المتصفح إلا ما تحملاتش الاستمارة داخل الابليكاسيو"
 }
