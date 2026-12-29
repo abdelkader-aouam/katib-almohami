@@ -486,6 +486,23 @@ const intOrNull = (v) => {
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 const arr = (v) => (Array.isArray(v) ? v : []);
+// سنة الأرشيف: سنة الوثيقة نفسها (قديمة ولا جديدة)، ماشي بالضرورة سنة الرفع.
+// الوثائق القديمة بلا هاد الحقل كتاخد سنة تاريخ إضافتها، بلا ما تضيع.
+function archiveYearOf(v, createdAt) {
+  const n = typeof v === 'string' && /^\d{4}$/.test(v.trim()) ? Number(v) : v;
+  if (Number.isInteger(n) && n >= 1900 && n <= 2100) return n;
+  const d = new Date(createdAt || Date.now());
+  return Number.isNaN(d.getTime()) ? new Date().getFullYear() : d.getFullYear();
+}
+function archiveYearField(args) {
+  if (args.archiveYear === undefined || args.archiveYear === null || args.archiveYear === '') {
+    return new Date().getFullYear();
+  }
+  const n = typeof args.archiveYear === 'string' && /^\d{4}$/.test(args.archiveYear.trim())
+    ? Number(args.archiveYear) : args.archiveYear;
+  if (!Number.isInteger(n) || n < 1900 || n > 2100) fail('سنة الأرشيف خاصها تكون سنة صحيحة، مثال 2019');
+  return n;
+}
 
 function parseDataUrl(dataUrl) {
   const m = /^data:([^;,]*)?(;base64)?,([\s\S]*)$/.exec(str(dataUrl));
@@ -624,6 +641,7 @@ function normalizeWs(raw) {
       try { sizeBytes = Buffer.from(dataBase64, 'base64').length; } catch { /* 0 */ }
     }
     const title = str(f.title) || str(f.name) || str(f.fileName) || 'وثيقة';
+    const createdAt = toMs(f.createdAt) || toMs(f.created_at) || Date.now();
     return {
       id: idOf('files', f),
       clientId: intOrNull(f.clientId) || 0,
@@ -633,7 +651,10 @@ function normalizeWs(raw) {
       contentType: contentType || 'application/octet-stream',
       fileName: str(f.fileName) || (fromUpload ? str(f.name) : ''),
       sizeBytes, notes: str(f.notes), dataBase64,
-      createdAt: toMs(f.createdAt) || toMs(f.created_at) || Date.now(),
+      archiveYear: archiveYearOf(f.archiveYear, createdAt),
+      uploadedById: intOrNull(f.uploadedById),
+      uploadedByName: str(f.uploadedByName),
+      createdAt,
     };
   };
   ws.files = [
@@ -899,6 +920,9 @@ const actions = {
         id: f.id, clientId: f.clientId, caseId: f.caseId, title: f.title,
         category: f.category, contentType: f.contentType, fileName: f.fileName,
         sizeBytes: f.sizeBytes, notes: f.notes,
+        archiveYear: archiveYearOf(f.archiveYear, f.createdAt),
+        uploadedById: f.uploadedById ?? null,
+        uploadedByName: f.uploadedByName || '',
         url: `data:${f.contentType};base64,${f.dataBase64}`,
         createdAt: f.createdAt,
       })),
@@ -1400,6 +1424,7 @@ const actions = {
       title: strField(args, 'title', { max: 160, def: '' }),
       category: strField(args, 'category', { max: 60, def: 'وثيقة' }),
       notes: strField(args, 'notes', { max: 1000, def: '' }),
+      archiveYear: archiveYearField(args),
       fileName: strField(args, 'fileName', { max: 200, def: '' }),
       mimeType: strField(args, 'mimeType', { max: 80, def: '' }).toLowerCase(),
     };
@@ -1445,7 +1470,9 @@ const actions = {
         title: p.title || p.category || 'وثيقة',
         category: p.category || 'وثيقة',
         contentType: p.mimeType, fileName: p.fileName, sizeBytes: bytes.length,
-        notes: p.notes, dataBase64, createdAt: Date.now(),
+        notes: p.notes, archiveYear: p.archiveYear,
+        uploadedById: account.id, uploadedByName: account.name,
+        dataBase64, createdAt: Date.now(),
       });
       return { id, clientId, caseId };
     });
@@ -1459,6 +1486,7 @@ const actions = {
       title: strField(args, 'title', { min: 1, max: 160, minMsg: 'خاص عنوان الوثيقة' }),
       category: strField(args, 'category', { max: 60, def: 'وثيقة' }) || 'وثيقة',
       notes: strField(args, 'notes', { max: 1000, def: '' }),
+      archiveYear: archiveYearField(args),
     };
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
@@ -1474,7 +1502,9 @@ const actions = {
 
   async deleteClientFile(args, ctx) {
     const id = idField(args, 'id');
-    const { account, office, ownerId } = await requireOffice(args, ctx);
+    // حذف وثائق الأرشيف غير لمول المكتب: العضو يقدر يزيد ويشوف ويعدل
+    // التصنيف، ولكن الحذف النهائي قرار مول المكتب.
+    const { ownerId } = await requireOfficeOwner(args, ctx);
     return mutateWs(ownerId, (ws) => {
       own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
       ws.files = ws.files.filter((f) => f.id !== id);
@@ -1833,7 +1863,8 @@ async function handleLegacy(req, res, p) {
           title: str(b.name) || 'وثيقة', category: 'وثيقة',
           contentType: parsed ? parsed.contentType : 'application/octet-stream',
           fileName: str(b.name), sizeBytes: parsed ? parsed.sizeBytes : 0,
-          notes: '', dataBase64: parsed ? parsed.dataBase64 : '', createdAt: Date.now(),
+          notes: '', archiveYear: archiveYearOf(b.archiveYear, Date.now()), uploadedById: me.id, uploadedByName: me.name,
+          dataBase64: parsed ? parsed.dataBase64 : '', createdAt: Date.now(),
         });
         return { ok: true, id: newId };
       });
@@ -1841,6 +1872,9 @@ async function handleLegacy(req, res, p) {
       return send(res, 200, result);
     }
     if (req.method === 'DELETE' && id) {
+      if (kind === 'uploads' && !meOffice.isOwner) {
+        return send(res, 403, { error: 'حذف وثائق الأرشيف غير لمول المكتب' });
+      }
       const done = await mutateWs(meOffice.ownerId, (ws) => {
         try {
           if (kind === 'clients') deleteClientFromWs(ws, id);
