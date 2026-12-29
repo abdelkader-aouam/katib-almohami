@@ -5302,7 +5302,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "title": "١٣. الإعدادات",
     "steps": [
       "اضغط زر «الإعدادات» في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
-      "من الإعدادات تختار وضع الاستعمال: «عرض ساهل» للاطّلاع على اليوم والمهام، أو «الترتيب» لإضافة الموكّلين والملفات والمواعيد وتعديلها.",
+      "من الإعدادات تختار وضع الاستعمال: «تعديل» هو الوضع الافتراضي، وبه تدير عملك بنفسك وتضيف الموكّلين والملفات والمواعيد وتعدّلها وتتحمّل نتيجة أعمالك؛ أما «مشاهدة» فهو اختيار للاطّلاع على اليوم والمهام فقط.",
       "من الإعدادات أيضًا: «المكتب والفريق» لإضافة الأعضاء وإسناد المهام، و«دليل الاستعمال»، و«شروط الاستعمال وحماية البيانات».",
       "لتغيير كلمة سرك اضغط «بدل كلمة السر ديالي» داخل الإعدادات، وأدخل كلمة السر الحالية ثم الجديدة.",
       "إدارة الحسابات (الموافقة على الطلبات، التوقيف، تتبع الاشتراك) تظهر في الإعدادات للمدير وحده.",
@@ -6343,18 +6343,6 @@ function SettingsPage({
           >
             <button
               type="button"
-              aria-pressed={mode === "simple"}
-              onClick={() => switchMode("simple")}
-              className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${
-                mode === "simple"
-                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                  : "text-[var(--dim)]"
-              }`}
-            >
-              عرض ساهل
-            </button>
-            <button
-              type="button"
               aria-pressed={mode === "arrange"}
               onClick={() => switchMode("arrange")}
               className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${
@@ -6363,13 +6351,25 @@ function SettingsPage({
                   : "text-[var(--dim)]"
               }`}
             >
-              الترتيب
+              تعديل
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "simple"}
+              onClick={() => switchMode("simple")}
+              className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${
+                mode === "simple"
+                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                  : "text-[var(--dim)]"
+              }`}
+            >
+              مشاهدة
             </button>
           </div>
           <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
             {arrange
-              ? "وضع الترتيب: زيد وعدل الموكّلين والملفات والمواعيد ديالك."
-              : "كلشي مرتب واجد: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
+              ? "وضع تعديل هو الافتراضي: دبر خدمتك براسك، زيد وعدل الموكّلين والملفات والمواعيد ديالك."
+              : "وضع مشاهدة اختيار: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
           </p>
         </section>
 
@@ -6546,8 +6546,8 @@ export function App() {
   const today = toKey(new Date());
   const [mode, setMode] = useState<Mode>(() => {
     try {
-      const stored = localStorage.getItem("clerk-mode");
-      return stored === "father" || stored === "simple" ? "simple" : "arrange";
+      const stored = localStorage.getItem("clerk-mode-v2");
+      return stored === "simple" ? "simple" : "arrange";
     } catch {
       return "arrange";
     }
@@ -6627,7 +6627,7 @@ export function App() {
   const switchMode = (m: Mode) => {
     setMode(m);
     try {
-      localStorage.setItem("clerk-mode", m);
+      localStorage.setItem("clerk-mode-v2", m);
     } catch {
       /* storage unavailable */
     }
