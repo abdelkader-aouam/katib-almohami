@@ -133,6 +133,14 @@ function dalilBridge(): DalilBridge | null {
   const b = (window as unknown as { DalilApp?: DalilBridge }).DalilApp;
   return b && typeof b.fetchMahakim === "function" ? b : null;
 }
+/* زر Mahakim.ma في الصفحة الرئيسية: بلا رقم ملف، غير دخول نيشان
+   للسيت الرسمي. داخل الابليكاسيو كيتحل في الشاشة الداخلية (caseId 0
+   يعني تصفح فقط، ما كترجع حتى نتيجة لشي ملف)، وفي المتصفح تبويب جديد. */
+function openMahakimHome() {
+  const bridge = dalilBridge();
+  if (bridge) bridge.fetchMahakim(0, "", "", "", "");
+  else window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
+}
 function clientShareUrl(c: CaseRow): string {
   return `${window.location.origin}/c/${c.shareToken}`;
 }
@@ -1255,6 +1263,24 @@ function TodayView({ vp }: { vp: VP }) {
             {TEMPLATES.length} نموذج واجد: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود… ووثائق كل
             كليان مجموعة عندو
             {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة مصورة` : ""}
+          </span>
+        </span>
+        <Icon d={I.chevL} size={22} />
+      </button>
+
+      <button
+        type="button"
+        onClick={openMahakimHome}
+        className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-2xl border border-[var(--brass)] bg-[var(--brass-bg)] px-4 text-start"
+        aria-label="Mahakim.ma، تتبع الملفات في السيت الرسمي ديال المحكمة"
+      >
+        <span className="text-[var(--brass)]">
+          <Icon d={I.scale} size={30} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-lg font-bold text-[var(--text)]" dir="ltr">Mahakim.ma</span>
+          <span className="block text-base text-[var(--dim)]">
+            تتبع الملفات في السيت الرسمي ديال المحكمة
           </span>
         </span>
         <Icon d={I.chevL} size={22} />
