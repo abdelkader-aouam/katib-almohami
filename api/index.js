@@ -116,6 +116,20 @@ async function ensureTables() {
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ`;
       // روابط الكليان الخاصة: غير hash ديال token كيتخزن هنا للبحث السريع.
+      // المكتب والفريق: مول المكتب هو صاحب workspace، والأعضاء كيدخلو
+      // لبيانات مكتبو بحساباتهم. عضو في مكتب واحد فقط (member_id فريد).
+      await q`CREATE TABLE IF NOT EXISTS office_members(
+        id SERIAL PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        member_id INTEGER NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE,
+        team_role TEXT NOT NULL DEFAULT 'clerk',
+        created_at TIMESTAMPTZ DEFAULT now())`;
+      await q`CREATE TABLE IF NOT EXISTS office_invites(
+        code_hash TEXT PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        team_role TEXT NOT NULL DEFAULT 'clerk',
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now())`;
       await q`CREATE TABLE IF NOT EXISTS case_shares(
         token_hash TEXT PRIMARY KEY,
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -137,6 +151,8 @@ function localLoad() {
   if (!Array.isArray(db.sessions)) db.sessions = [];
   if (!db.workspaces || typeof db.workspaces !== 'object') db.workspaces = {};
   if (!Array.isArray(db.caseShares)) db.caseShares = [];
+  if (!Array.isArray(db.officeMembers)) db.officeMembers = [];
+  if (!Array.isArray(db.officeInvites)) db.officeInvites = [];
   if (!db.nextAccountId) {
     db.nextAccountId = db.accounts.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1;
   }
@@ -265,6 +281,8 @@ const store = {
     db.accounts = db.accounts.filter((a) => a.id !== id);
     db.sessions = db.sessions.filter((s) => s.account_id !== id);
     db.caseShares = db.caseShares.filter((x) => x.account_id !== id);
+    db.officeMembers = db.officeMembers.filter((x) => x.owner_id !== id && x.member_id !== id);
+    db.officeInvites = db.officeInvites.filter((x) => x.owner_id !== id);
     delete db.workspaces[id];
     localSave(db);
   },
@@ -375,6 +393,73 @@ const store = {
     }
     const x = localLoad().caseShares.find((y) => y.token_hash === tokenHash);
     return x ? { accountId: x.account_id, caseId: x.case_id } : null;
+  },
+  async membershipOf(memberId) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT * FROM office_members WHERE member_id=${memberId}`;
+      return r[0] || null;
+    }
+    return localLoad().officeMembers.find((x) => x.member_id === memberId) || null;
+  },
+  async officeMembers(ownerId) {
+    const q = getSql();
+    if (q) return q`SELECT * FROM office_members WHERE owner_id=${ownerId} ORDER BY id`;
+    return localLoad().officeMembers.filter((x) => x.owner_id === ownerId);
+  },
+  async addOfficeMember(ownerId, memberId, teamRole) {
+    const q = getSql();
+    if (q) {
+      await q`INSERT INTO office_members(owner_id,member_id,team_role) VALUES(${ownerId},${memberId},${teamRole})
+        ON CONFLICT(member_id) DO UPDATE SET owner_id=EXCLUDED.owner_id, team_role=EXCLUDED.team_role`;
+      return;
+    }
+    const db = localLoad();
+    db.officeMembers = db.officeMembers.filter((x) => x.member_id !== memberId);
+    db.officeMembers.push({ id: db.officeMembers.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1,
+      owner_id: ownerId, member_id: memberId, team_role: teamRole, created_at: new Date().toISOString() });
+    localSave(db);
+  },
+  async removeOfficeMember(ownerId, memberId) {
+    const q = getSql();
+    if (q) { await q`DELETE FROM office_members WHERE owner_id=${ownerId} AND member_id=${memberId}`; return; }
+    const db = localLoad();
+    db.officeMembers = db.officeMembers.filter((x) => !(x.owner_id === ownerId && x.member_id === memberId));
+    localSave(db);
+  },
+  async setOfficeMemberRole(ownerId, memberId, teamRole) {
+    const q = getSql();
+    if (q) { await q`UPDATE office_members SET team_role=${teamRole} WHERE owner_id=${ownerId} AND member_id=${memberId}`; return; }
+    const db = localLoad();
+    const m = db.officeMembers.find((x) => x.owner_id === ownerId && x.member_id === memberId);
+    if (m) { m.team_role = teamRole; localSave(db); }
+  },
+  async createOfficeInvite(codeHash, ownerId, teamRole, expiresAt) {
+    const q = getSql();
+    if (q) {
+      await q`INSERT INTO office_invites(code_hash,owner_id,team_role,expires_at)
+        VALUES(${codeHash},${ownerId},${teamRole},${new Date(expiresAt).toISOString()})`;
+      return;
+    }
+    const db = localLoad();
+    db.officeInvites.push({ code_hash: codeHash, owner_id: ownerId, team_role: teamRole,
+      expires_at: new Date(expiresAt).toISOString(), created_at: new Date().toISOString() });
+    localSave(db);
+  },
+  async findOfficeInvite(codeHash) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT * FROM office_invites WHERE code_hash=${codeHash}`;
+      return r[0] || null;
+    }
+    return localLoad().officeInvites.find((x) => x.code_hash === codeHash) || null;
+  },
+  async deleteOfficeInvite(codeHash) {
+    const q = getSql();
+    if (q) { await q`DELETE FROM office_invites WHERE code_hash=${codeHash}`; return; }
+    const db = localLoad();
+    db.officeInvites = db.officeInvites.filter((x) => x.code_hash !== codeHash);
+    localSave(db);
   },
 };
 
@@ -523,6 +608,8 @@ function normalizeWs(raw) {
   ws.tasks = arr(src.tasks).map((t) => ({
     id: idOf('tasks', t), title: str(t.title), date: str(t.date), time: str(t.time),
     place: str(t.place), caseId: intOrNull(t.caseId), notes: str(t.notes), done: !!t.done,
+    assigneeId: intOrNull(t.assigneeId), createdById: intOrNull(t.createdById),
+    doneById: intOrNull(t.doneById), doneAt: toMs(t.doneAt), doneNote: str(t.doneNote),
   }));
 
   const fileOf = (f, fromUpload) => {
@@ -675,6 +762,70 @@ async function requireAdmin(args, ctx) {
   if (!account || !isAdminAccount(account)) fail('هادشي غير للمدير');
   return account;
 }
+/* ---------- المكتب والفريق ---------- */
+// كل حساب مول مكتب ديالو (workspace ديالو هي بيانات المكتب). إلا كان عضو
+// في فريق مكتب آخر، كيخدم على بيانات داك المكتب وبياناتو الشخصية كتبقى
+// محفوظة عندو حتى يخرج/يتحيد من الفريق. العزل: مكتب واحد لكل دخول.
+const TEAM_ROLES = ['clerk', 'assistant', 'trainee'];
+function teamRoleField(args) {
+  const v = args.teamRole === undefined ? 'clerk' : args.teamRole;
+  if (!TEAM_ROLES.includes(v)) fail('خاص تختار صفة العضو: كاتب، مساعد ولا محامي متدرب');
+  return v;
+}
+async function officeOf(account) {
+  const membership = await store.membershipOf(account.id);
+  const ownerId = membership ? membership.owner_id : account.id;
+  const owner = ownerId === account.id ? account : await store.byId(ownerId);
+  const memberRows = await store.officeMembers(ownerId);
+  const members = [];
+  if (owner) {
+    members.push({ id: owner.id, name: owner.name, username: owner.username,
+      teamRole: 'owner', isOwner: true, profession: professionOf(owner) });
+  }
+  for (const m of memberRows) {
+    const a = await store.byId(m.member_id);
+    if (a && a.status === 'active') {
+      members.push({ id: a.id, name: a.name, username: a.username,
+        teamRole: TEAM_ROLES.includes(m.team_role) ? m.team_role : 'clerk',
+        isOwner: false, profession: professionOf(a) });
+    }
+  }
+  return {
+    ownerId, ownerName: owner ? owner.name : '', isOwner: ownerId === account.id,
+    myRole: membership ? (TEAM_ROLES.includes(membership.team_role) ? membership.team_role : 'clerk') : 'owner',
+    members,
+  };
+}
+async function requireOffice(args, ctx) {
+  const account = await requireAccount(args, ctx);
+  const office = await officeOf(account);
+  return { account, office, ownerId: office.ownerId };
+}
+async function requireOfficeOwner(args, ctx) {
+  const r = await requireOffice(args, ctx);
+  if (!r.office.isOwner) fail('هادشي غير لمول المكتب');
+  return r;
+}
+const inviteCodeHash = (code) => sha(String(code || '').trim().toUpperCase().replace(/\s/g, ''));
+async function redeemInvite(account, code) {
+  const hash = inviteCodeHash(code);
+  const invite = await store.findOfficeInvite(hash);
+  if (!invite || toMs(invite.expires_at) < Date.now()) {
+    if (invite) await store.deleteOfficeInvite(hash);
+    fail('رمز الدعوة ما صالحش ولا سالات مدتو، طلب رمز جديد من مول المكتب');
+  }
+  if (invite.owner_id === account.id) fail('ما تقدرش تدخل لمكتبك انت برمز دعوة');
+  if (await store.membershipOf(account.id)) fail('انت ديجا عضو في فريق مكتب آخر، خرج منو أولا');
+  if ((await store.officeMembers(account.id)).length > 0) {
+    fail('عندك فريق في مكتبك، ما تقدرش تدخل لفريق مكتب آخر حتى تحيد أعضاءك');
+  }
+  const owner = await store.byId(invite.owner_id);
+  if (!owner || owner.status !== 'active') fail('مول هاد المكتب ما بقاش مفعل، هضر معاه');
+  await store.addOfficeMember(invite.owner_id, account.id,
+    TEAM_ROLES.includes(invite.team_role) ? invite.team_role : 'clerk');
+  await store.deleteOfficeInvite(hash); // رمز واحد لاستعمال واحد
+  return invite;
+}
 async function getAccountOrFail(id) {
   const account = await store.byId(id);
   if (!account) fail('هاد الحساب ما كاينش');
@@ -715,14 +866,16 @@ function deleteCaseFromWs(ws, id) {
 const actions = {
   async getAll(args, ctx) {
     const account = await store.sessionAccount(tokenOf(args, ctx));
-    const isAdmin = !!account && isAdminAccount(account);
+    const office = account ? await officeOf(account) : null;
+    // إدارة الحسابات للمدير مول مكتبو فقط: العضو ما كيشوفهاش.
+    const isAdmin = !!account && isAdminAccount(account) && office.isOwner;
     const all = isAdmin ? await store.listAccounts() : [];
     const needsSetup = (await store.countAccounts()) === 0;
     const accounts = all.map(accountOut);
     const base = {
       sessionToken: '', needsSetup, isPlatformOwner: false, isAdmin,
       account: account ? accountOut(account) : null,
-      accounts, legacyUnclaimed: false,
+      office, accounts, legacyUnclaimed: false,
       pendingCount: accounts.filter((a) => a.status === 'pending').length,
     };
     if (!account) {
@@ -731,7 +884,7 @@ const actions = {
         documents: [], tasks: [], files: [], savedDocuments: [],
       };
     }
-    const ws = await loadWs(account.id);
+    const ws = await loadWs(office.ownerId);
     const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     const byDateTime = (a, b) =>
       a.date < b.date ? -1 : a.date > b.date ? 1 : a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
@@ -774,7 +927,77 @@ const actions = {
     const username = usernameField(args);
     const password = passwordField(args);
     const profession = professionField(args);
-    await createAccount({ name, username, password, profession, role: 'member', status: 'pending' });
+    const inviteCode = strField(args, 'inviteCode', { max: 40, def: '' });
+    if (!inviteCode) {
+      await createAccount({ name, username, password, profession, role: 'member', status: 'pending' });
+      return { ok: true };
+    }
+    // برمز دعوة من مول مكتب: الحساب كيتفعل نيشان وكيدخل لفريق المكتب.
+    const hash = inviteCodeHash(inviteCode);
+    const invite = await store.findOfficeInvite(hash);
+    if (!invite || toMs(invite.expires_at) < Date.now()) {
+      if (invite) await store.deleteOfficeInvite(hash);
+      fail('رمز الدعوة ما صالحش ولا سالات مدتو، طلب رمز جديد من مول المكتب');
+    }
+    const account = await createAccount({ name, username, password, profession, role: 'member', status: 'active' });
+    await redeemInvite(account, inviteCode);
+    return { ok: true, joinedOffice: true };
+  },
+
+  /* ---------- المكتب والفريق ---------- */
+  async officeCreateMember(args, ctx) {
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والكنية' });
+    const username = usernameField(args);
+    const password = passwordField(args);
+    const teamRole = teamRoleField(args);
+    const { account } = await requireOfficeOwner(args, ctx);
+    const member = await createAccount({
+      name, username, password,
+      profession: teamRole === 'trainee' ? 'lawyer' : 'clerk',
+      role: 'member', status: 'active',
+    });
+    await store.addOfficeMember(account.id, member.id, teamRole);
+    return { id: member.id };
+  },
+
+  async officeCreateInvite(args, ctx) {
+    const teamRole = teamRoleField(args);
+    const { account } = await requireOfficeOwner(args, ctx);
+    const part = () => crypto.randomBytes(3).toString('hex').toUpperCase();
+    const code = `DALIL-${part()}-${part()}`;
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    await store.createOfficeInvite(inviteCodeHash(code), account.id, teamRole, expiresAt);
+    return { code, expiresAt };
+  },
+
+  async officeJoin(args, ctx) {
+    const inviteCode = strField(args, 'inviteCode', { min: 4, max: 40, minMsg: 'دخل رمز الدعوة' });
+    const account = await requireAccount(args, ctx);
+    await redeemInvite(account, inviteCode);
+    return { ok: true };
+  },
+
+  async officeRemoveMember(args, ctx) {
+    const memberId = idField(args, 'memberId');
+    const { account } = await requireOfficeOwner(args, ctx);
+    if (memberId === account.id) fail('ما تقدرش تحيد راسك من مكتبك');
+    await store.removeOfficeMember(account.id, memberId);
+    return { ok: true };
+  },
+
+  async officeSetMemberRole(args, ctx) {
+    const memberId = idField(args, 'memberId');
+    const teamRole = teamRoleField(args);
+    const { account } = await requireOfficeOwner(args, ctx);
+    await store.setOfficeMemberRole(account.id, memberId, teamRole);
+    return { ok: true };
+  },
+
+  async officeLeave(args, ctx) {
+    const account = await requireAccount(args, ctx);
+    const membership = await store.membershipOf(account.id);
+    if (!membership) fail('انت ماشي عضو في فريق حتى مكتب آخر');
+    await store.removeOfficeMember(membership.owner_id, account.id);
     return { ok: true };
   },
 
@@ -922,11 +1145,11 @@ const actions = {
       address: strField(args, 'address', { max: 200, def: '' }),
       notes: strField(args, 'notes', { max: 1000, def: '' }),
     };
-    const account = await requireAccount(args, ctx);
+    const { ownerId } = await requireOffice(args, ctx);
     const composed = [values.firstName, values.lastName].filter(Boolean).join(' ').trim();
     values.name = composed || values.name;
     if (!values.name) fail('خاص اسم الكليان');
-    return mutateWs(account.id, (ws) => {
+    return mutateWs(ownerId, (ws) => {
       if (id) { Object.assign(ownClient(ws, id), values); return { id }; }
       const newId = ws.nextIds.clients++;
       ws.clients.push({ id: newId, ...values });
@@ -936,14 +1159,14 @@ const actions = {
 
   async deleteClient(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
+    const { ownerId } = await requireOffice(args, ctx);
     let caseIds = [];
-    const result = await mutateWs(account.id, (ws) => {
+    const result = await mutateWs(ownerId, (ws) => {
       caseIds = ws.cases.filter((c) => c.clientId === id).map((c) => c.id);
       deleteClientFromWs(ws, id);
       return { ok: true };
     });
-    await store.deleteCaseShares(account.id, caseIds);
+    await store.deleteCaseShares(ownerId, caseIds);
     return result;
   },
 
@@ -971,8 +1194,8 @@ const actions = {
     values.caseCode = values.caseCode || parsed.caseCode;
     values.caseYear = values.caseYear || parsed.caseYear;
     values.caseNumber = composeCaseNumber(values.caseSeq, values.caseCode, values.caseYear, values.caseNumber);
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       ownClient(ws, values.clientId);
       if (id) { Object.assign(ownCase(ws, id), values); return { id }; }
       const newId = ws.nextIds.cases++;
@@ -983,9 +1206,9 @@ const actions = {
 
   async deleteCase(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    const result = await mutateWs(account.id, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
-    await store.deleteCaseShares(account.id, [id]);
+    const { ownerId } = await requireOffice(args, ctx);
+    const result = await mutateWs(ownerId, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
+    await store.deleteCaseShares(ownerId, [id]);
     return result;
   },
 
@@ -996,8 +1219,8 @@ const actions = {
     const nextSessionDate = strField(args, 'nextSessionDate', { max: 10, def: '' });
     if (nextSessionDate && !/^\d{4}-\d{2}-\d{2}$/.test(nextSessionDate)) fail('خاص تاريخ الجلسة الجاية يكون صحيح');
     const note = strField(args, 'note', { max: 1000, def: '' });
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       const c = ownCase(ws, caseId);
       if (!Array.isArray(c.updates)) c.updates = [];
       const id = ws.nextIds.caseUpdates++;
@@ -1009,8 +1232,8 @@ const actions = {
   async deleteCaseUpdate(args, ctx) {
     const caseId = idField(args, 'caseId');
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       const c = ownCase(ws, caseId);
       c.updates = (c.updates || []).filter((u) => u.id !== id);
       return { ok: true };
@@ -1021,15 +1244,15 @@ const actions = {
   async setCaseShare(args, ctx) {
     const caseId = idField(args, 'caseId');
     const mode = enumField(args, 'mode', ['create', 'revoke'], 'create');
-    const account = await requireAccount(args, ctx);
+    const { ownerId } = await requireOffice(args, ctx);
     if (mode === 'revoke') {
-      await mutateWs(account.id, (ws) => { ownCase(ws, caseId).shareToken = ''; return { ok: true }; });
-      await store.deleteCaseShares(account.id, [caseId]);
+      await mutateWs(ownerId, (ws) => { ownCase(ws, caseId).shareToken = ''; return { ok: true }; });
+      await store.deleteCaseShares(ownerId, [caseId]);
       return { ok: true, token: '' };
     }
     const token = crypto.randomBytes(32).toString('base64url');
-    await mutateWs(account.id, (ws) => { ownCase(ws, caseId).shareToken = token; return { ok: true }; });
-    await store.setCaseShare(sha(token), account.id, caseId);
+    await mutateWs(ownerId, (ws) => { ownCase(ws, caseId).shareToken = token; return { ok: true }; });
+    await store.setCaseShare(sha(token), ownerId, caseId);
     return { ok: true, token };
   },
 
@@ -1043,8 +1266,8 @@ const actions = {
       result: strField(args, 'result', { max: 1000, def: '' }),
       done: boolField(args, 'done', false),
     };
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       ownCase(ws, values.caseId);
       if (id) {
         Object.assign(own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك'), values);
@@ -1058,8 +1281,8 @@ const actions = {
 
   async deleteSession(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك');
       ws.sessions = ws.sessions.filter((s) => s.id !== id);
       return { ok: true };
@@ -1074,8 +1297,8 @@ const actions = {
       status: enumField(args, 'status', ['missing', 'received', 'filed'], 'missing', 'حالة الوثيقة ما صحيحة'),
       notes: strField(args, 'notes', { max: 500, def: '' }),
     };
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       ownCase(ws, values.caseId);
       if (id) {
         Object.assign(own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك'), values);
@@ -1089,8 +1312,8 @@ const actions = {
 
   async deleteDocument(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك');
       ws.documents = ws.documents.filter((d) => d.id !== id);
       return { ok: true };
@@ -1107,16 +1330,28 @@ const actions = {
       caseId: idField(args, 'caseId', { nullable: true }),
       notes: strField(args, 'notes', { max: 1000, def: '' }),
       done: boolField(args, 'done', false),
+      assigneeId: idField(args, 'assigneeId', { nullable: true }),
     };
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    if (values.assigneeId && !office.members.some((m) => m.id === values.assigneeId)) {
+      fail('هاد العضو ما كاينش في فريق المكتب');
+    }
+    return mutateWs(ownerId, (ws) => {
       if (values.caseId) ownCase(ws, values.caseId);
       if (id) {
-        Object.assign(own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك'), values);
+        const task = own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+        if (!office.isOwner && task.assigneeId && task.assigneeId !== account.id &&
+            task.createdById !== account.id) {
+          fail('هاد المهمة مسندة لعضو آخر، غير مول المكتب ولا صاحبها يبدلها');
+        }
+        Object.assign(task, values);
+        if (!values.done) { task.doneById = null; task.doneAt = null; task.doneNote = ''; }
         return { id };
       }
       const newId = ws.nextIds.tasks++;
-      ws.tasks.push({ id: newId, ...values });
+      ws.tasks.push({ id: newId, ...values, createdById: account.id,
+        doneById: values.done ? account.id : null,
+        doneAt: values.done ? Date.now() : null, doneNote: '' });
       return { id: newId };
     });
   },
@@ -1124,18 +1359,29 @@ const actions = {
   async toggleTask(args, ctx) {
     const id = idField(args, 'id');
     const done = boolField(args, 'done');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
-      own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك').done = done;
+    const doneNote = strField(args, 'doneNote', { max: 1000, def: '' });
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      const task = own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+      if (!office.isOwner && task.assigneeId && task.assigneeId !== account.id) {
+        fail('هاد المهمة مسندة لعضو آخر، هو اللي يعلمها سالات');
+      }
+      task.done = done;
+      task.doneById = done ? account.id : null;
+      task.doneAt = done ? Date.now() : null;
+      task.doneNote = done ? doneNote : '';
       return { ok: true };
     });
   },
 
   async deleteTask(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
-      own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      const task = own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+      if (!office.isOwner && task.createdById !== account.id) {
+        fail('غير مول المكتب ولا اللي كتب المهمة يقدر يحيدها');
+      }
       ws.tasks = ws.tasks.filter((t) => t.id !== id);
       return { ok: true };
     });
@@ -1168,8 +1414,8 @@ const actions = {
     if (bytes.length === 0) fail('الملف خاوي، عاود صيفطو');
     if (bytes.length > MAX_FILE_BYTES) fail('الملف كبير بزاف، صغرو ولا قسمو على صفحات');
 
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       let clientId = p.clientId;
       if (clientId) {
         ownClient(ws, clientId);
@@ -1214,8 +1460,8 @@ const actions = {
       category: strField(args, 'category', { max: 60, def: 'وثيقة' }) || 'وثيقة',
       notes: strField(args, 'notes', { max: 1000, def: '' }),
     };
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       const file = own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
       ownClient(ws, values.clientId);
       if (values.caseId && ownCase(ws, values.caseId).clientId !== values.clientId) {
@@ -1228,8 +1474,8 @@ const actions = {
 
   async deleteClientFile(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
       ws.files = ws.files.filter((f) => f.id !== id);
       return { ok: true };
@@ -1253,8 +1499,8 @@ const actions = {
       const parsed = JSON.parse(values.fieldsJson);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad');
     } catch { fail('بيانات الوثيقة ما صحيحةش، عاود عمرها'); }
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       if (values.clientId) ownClient(ws, values.clientId);
       if (values.caseId) ownCase(ws, values.caseId);
       const withTime = { ...values, updatedAt: Date.now() };
@@ -1270,8 +1516,8 @@ const actions = {
 
   async deleteFilledDocument(args, ctx) {
     const id = idField(args, 'id');
-    const account = await requireAccount(args, ctx);
-    return mutateWs(account.id, (ws) => {
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
       own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك');
       ws.savedDocuments = ws.savedDocuments.filter((d) => d.id !== id);
       return { ok: true };
@@ -1436,6 +1682,7 @@ async function handleLegacy(req, res, p) {
 
   const me = await legacyCurrentUser(req);
   if (!me) return send(res, 401, { error: 'خاصك تدخل' });
+  const meOffice = await officeOf(me); // العضو كيخدم على مكتب مول الفريق
 
   if (p === '/api/admin/users' && req.method === 'GET') {
     if (!isAdminAccount(me)) return send(res, 403, { error: 'غير المدير' });
@@ -1483,7 +1730,7 @@ async function handleLegacy(req, res, p) {
     const kind = rec[1];
     const id = rec[2] ? Number(rec[2]) : null;
     if (req.method === 'GET' && !id) {
-      const ws = await loadWs(me.id);
+      const ws = await loadWs(meOffice.ownerId);
       let items;
       if (kind === 'clients') {
         items = ws.clients.map((c) => ({
@@ -1506,7 +1753,7 @@ async function handleLegacy(req, res, p) {
       if (kind === 'uploads' && b.dataUrl && String(b.dataUrl).length > 6 * 1024 * 1024) {
         return send(res, 413, { error: 'الصورة كبيرة بزاف' });
       }
-      const result = await mutateWs(me.id, (ws) => {
+      const result = await mutateWs(meOffice.ownerId, (ws) => {
         if (kind === 'clients') {
           if (id) {
             const c = ws.clients.find((x) => x.id === id);
@@ -1565,6 +1812,8 @@ async function handleLegacy(req, res, p) {
           ws.tasks.push({
             id: newId, title: str(b.title), date: str(b.date), time: '', place: '',
             caseId: null, notes: '', done: !!b.done,
+            assigneeId: null, createdById: me.id,
+            doneById: b.done ? me.id : null, doneAt: b.done ? Date.now() : null, doneNote: '',
           });
           return { ok: true, id: newId };
         }
@@ -1592,7 +1841,7 @@ async function handleLegacy(req, res, p) {
       return send(res, 200, result);
     }
     if (req.method === 'DELETE' && id) {
-      const done = await mutateWs(me.id, (ws) => {
+      const done = await mutateWs(meOffice.ownerId, (ws) => {
         try {
           if (kind === 'clients') deleteClientFromWs(ws, id);
           else if (kind === 'cases') deleteCaseFromWs(ws, id);
