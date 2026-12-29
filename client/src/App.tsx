@@ -172,7 +172,7 @@ async function openMahakim(c: CaseRow) {
   await copyMahakimNumber(fullCaseNumber(c));
   openMahakimFallback();
 }
-/* داخل ابليكاسيو التيليفون كاين bridge: الابليكاسيو كتحل mahakim
+/* داخل ابليكاسيو الهاتف كاين bridge: الابليكاسيو كتحل mahakim
    في شاشة داخلية وكترجع بنص النتيجة عبر __dalilMahakimResult.
    النسخ القديمة (قبل 9) كانت تقدر تبقى بيضاء داخل WebView، لذلك
    السيت ما كيستعملش الشاشة الداخلية معها: كينسخ رقم الملف وكيفتح
@@ -755,7 +755,7 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!firstName.trim() && !lastName.trim()) return setErr("خاص الاسم والكنية ديال الموكّل");
+    if (!firstName.trim() && !lastName.trim()) return setErr("خاص الاسم والاسم العائلي ديال الموكّل");
     save.mutate();
   };
   return (
@@ -768,12 +768,12 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
         <Field label="الاسم الشخصي *">
           <input {...FIELDS.saveClient.firstName} aria-label="الاسم الشخصي" className={inputCls} value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="مثال: محمد" />
         </Field>
-        <Field label="الكنية (الاسم العائلي) *">
-          <input {...FIELDS.saveClient.lastName} aria-label="الكنية" className={inputCls} value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="مثال: العلوي" />
+        <Field label="الاسم العائلي *">
+          <input {...FIELDS.saveClient.lastName} aria-label="الاسم العائلي" className={inputCls} value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="مثال: العلوي" />
         </Field>
       </div>
-      <Field label="رقم التيليفون">
-        <input {...FIELDS.saveClient.phone} aria-label="رقم التيليفون" className={inputCls} dir="ltr" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="06 00 00 00 00" />
+      <Field label="رقم الهاتف">
+        <input {...FIELDS.saveClient.phone} aria-label="رقم الهاتف" className={inputCls} dir="ltr" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="06 00 00 00 00" />
       </Field>
       <Field label="رقم بطاقة التعريف (CIN)">
         <input {...FIELDS.saveClient.cin} aria-label="رقم بطاقة التعريف" className={inputCls} value={cin} onChange={(e) => setCin(e.target.value)} />
@@ -887,7 +887,7 @@ function CaseForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (clientSel === "new" && !newClientFirst.trim() && !newClientLast.trim())
-      return setErr("خاص الاسم والكنية ديال الموكّل الجديد");
+      return setErr("خاص الاسم والاسم العائلي ديال الموكّل الجديد");
     if (!subject.trim()) return setErr("خاص موضوع القضية");
     save.mutate();
   };
@@ -909,12 +909,12 @@ function CaseForm({
             <Field label="الاسم الشخصي *">
               <input {...FIELDS.saveClient.firstName} aria-label="الاسم الشخصي ديال الموكّل الجديد" className={inputCls} value={newClientFirst} onChange={(e) => setNewClientFirst(e.target.value)} />
             </Field>
-            <Field label="الكنية *">
-              <input {...FIELDS.saveClient.lastName} aria-label="كنية الموكّل الجديد" className={inputCls} value={newClientLast} onChange={(e) => setNewClientLast(e.target.value)} />
+            <Field label="الاسم العائلي *">
+              <input {...FIELDS.saveClient.lastName} aria-label="الاسم العائلي ديال الموكّل الجديد" className={inputCls} value={newClientLast} onChange={(e) => setNewClientLast(e.target.value)} />
             </Field>
           </div>
-          <Field label="تيليفون الموكّل">
-            <input {...FIELDS.saveClient.phone} aria-label="تيليفون الموكّل" className={inputCls} dir="ltr" inputMode="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} />
+          <Field label="هاتف الموكّل">
+            <input {...FIELDS.saveClient.phone} aria-label="هاتف الموكّل" className={inputCls} dir="ltr" inputMode="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} />
           </Field>
         </div>
       )}
@@ -2032,7 +2032,7 @@ function ClientsView({ vp }: { vp: VP }) {
         <input
           aria-label="قلب في الموكّلين"
           className={`${inputCls} pr-12`}
-          placeholder="قلب بالاسم ولا التيليفون…"
+          placeholder="قلب بالاسم ولا الهاتف…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -2420,7 +2420,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
           )}
           {client?.phone && (
             <div>
-              <dt className="font-semibold text-[var(--dim)]">تيليفون الموكّل</dt>
+              <dt className="font-semibold text-[var(--dim)]">هاتف الموكّل</dt>
               <dd className="text-lg font-semibold text-[var(--text)]" dir="ltr">
                 {client.phone}
               </dd>
@@ -2692,7 +2692,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
             <dd className="text-lg font-semibold text-[var(--text)]">{split.first || "—"}</dd>
           </div>
           <div>
-            <dt className="font-semibold text-[var(--dim)]">الكنية</dt>
+            <dt className="font-semibold text-[var(--dim)]">الاسم العائلي</dt>
             <dd className="text-lg font-semibold text-[var(--text)]">{split.last || "—"}</dd>
           </div>
           {client.cin && (
@@ -2703,7 +2703,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
           )}
           {client.phone && (
             <div>
-              <dt className="font-semibold text-[var(--dim)]">التيليفون</dt>
+              <dt className="font-semibold text-[var(--dim)]">الهاتف</dt>
               <dd className="text-lg font-semibold text-[var(--text)]" dir="ltr">
                 {client.phone}
               </dd>
@@ -2987,7 +2987,7 @@ async function shareOrDownloadHtml(filename: string, html: string): Promise<stri
     return "تصيفطات الورقة. اللي غادي يطبعها يفتحها في كروم ويدير طباعة.";
   }
   downloadBlobFile(filename, file);
-  return "تنزلات الورقة في التيليفون. افتحها في كروم واطبعها، ولا صيفطها لبلاصة الفوطوكوبي.";
+  return "تنزلات الورقة في الهاتف. افتحها في كروم واطبعها، ولا صيفطها لبلاصة الفوطوكوبي.";
 }
 
 /** Shrink phone photos before upload so filing is fast and the request
@@ -3251,10 +3251,10 @@ function UploadForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (clientSel === "new" && !newFirst.trim() && !newLast.trim())
-      return setErr("خاص الاسم والكنية ديال الموكّل الجديد");
+      return setErr("خاص الاسم والاسم العائلي ديال الموكّل الجديد");
     if (caseSel === "new" && !newCaseSubject.trim())
       return setErr("خاص موضوع القضية الجديدة");
-    if (picked.length === 0) return setErr("صور الوثيقة ولا اختارها من التيليفون أولا");
+    if (picked.length === 0) return setErr("صور الوثيقة ولا اختارها من الهاتف أولا");
     setErr("");
     try {
       let clientId: number | null = clientSel === "new" ? null : Number(clientSel);
@@ -3327,13 +3327,13 @@ function UploadForm({
             <Field label="الاسم الشخصي *">
               <input {...FIELDS.uploadClientFile.newClientFirstName} aria-label="الاسم الشخصي ديال الموكّل الجديد" className={inputCls} value={newFirst} onChange={(e) => setNewFirst(e.target.value)} />
             </Field>
-            <Field label="الكنية *">
-              <input {...FIELDS.uploadClientFile.newClientLastName} aria-label="كنية الموكّل الجديد" className={inputCls} value={newLast} onChange={(e) => setNewLast(e.target.value)} />
+            <Field label="الاسم العائلي *">
+              <input {...FIELDS.uploadClientFile.newClientLastName} aria-label="الاسم العائلي ديال الموكّل الجديد" className={inputCls} value={newLast} onChange={(e) => setNewLast(e.target.value)} />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="التيليفون">
-              <input {...FIELDS.uploadClientFile.newClientPhone} aria-label="تيليفون الموكّل الجديد" className={inputCls} dir="ltr" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+            <Field label="الهاتف">
+              <input {...FIELDS.uploadClientFile.newClientPhone} aria-label="هاتف الموكّل الجديد" className={inputCls} dir="ltr" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
             </Field>
             <Field label="بطاقة التعريف (CIN)">
               <input {...FIELDS.uploadClientFile.newClientCin} aria-label="بطاقة تعريف الموكّل الجديد" className={inputCls} value={newCin} onChange={(e) => setNewCin(e.target.value)} />
@@ -3985,7 +3985,7 @@ function TemplateForm({
         )}
         {selectedClient && (
           <p className="text-base text-[var(--dim)]">
-            بيانات {selectedClient.name} تعمرات من الملف ديالو: الاسم والكنية
+            بيانات {selectedClient.name} تعمرات من الملف ديالو: الاسم والاسم العائلي
             {selectedClient.cin ? "، بطاقة التعريف" : ""}
             {selectedClient.address ? "، العنوان" : ""}. إلا نقصات شي حاجة، عمرها هنا وغادي تبقى
             في الوثيقة المحفوظة.
@@ -4057,7 +4057,7 @@ function TemplateForm({
       {manualCopy && (
         <div className="flex flex-col gap-3 rounded-2xl bg-[var(--brass-bg)] p-4">
           <p role="status" className="text-base font-semibold text-[var(--text)]">
-            التيليفون ما خلاناش ننسخو بوحدنا، ولكن النص واجد هنا ومحدد كامل:
+            الهاتف ما خلاناش ننسخو بوحدنا، ولكن النص واجد هنا ومحدد كامل:
             برك عليه مطول واختار «نسخ»، ومن بعد لصقو فين بغيتي.
           </p>
           <textarea
@@ -5116,14 +5116,14 @@ function TeamPage({
                 className="mt-4 flex flex-col gap-4"
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
-                  if (!name.trim()) return setErr("خاص الاسم والكنية");
+                  if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
                   if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
                   if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
                   setErr(""); setDone("");
                   createMember.mutate();
                 }}
               >
-                <Field label="الاسم والكنية *">
+                <Field label="الاسم والاسم العائلي *">
                   <input aria-label="اسم العضو" className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: يوسف الكاتب" />
                 </Field>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -5213,7 +5213,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "title": "٢. إضافة موكّل",
     "steps": [
       "ادخل إلى تبويب «الموكّلين»، ثم اضغط زر الإضافة.",
-      "أدخل اسم الموكّل ورقم هاتفه، ويمكن إضافة رقم بطاقة التعريف الوطنية والعنوان عند الحاجة.",
+      "أدخل اسم الموكّل واسمه العائلي ورقم هاتفه، ويمكن إضافة رقم بطاقة التعريف الوطنية والعنوان عند الحاجة.",
       "احفظ. يظهر الموكّل في القائمة، ويمكن فتح صفحته لرؤية ملفاته ووثائقه.",
       "يمكن تعديل بيانات الموكّل أو حذفها من صفحته في أي وقت."
     ]
@@ -5523,15 +5523,15 @@ function SetupScreen({
         className="mt-6 flex w-full flex-col gap-4"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          if (!name.trim()) return setErr("خاص الاسم والكنية");
+          if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
           if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
           if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
           setErr("");
           save.mutate();
         }}
       >
-        <Field label="الاسم والكنية *">
-          <input {...FIELDS.setupFirstAdmin.name} aria-label="الاسم والكنية" autoComplete="name" className={authInputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: عبدو القيصر" />
+        <Field label="الاسم والاسم العائلي *">
+          <input {...FIELDS.setupFirstAdmin.name} aria-label="الاسم والاسم العائلي" autoComplete="name" className={authInputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: عبدو القيصر" />
         </Field>
         <Field label="اسم الدخول *">
           <input {...FIELDS.setupFirstAdmin.username} aria-label="اسم الدخول" autoComplete="username" dir="ltr" className={`${authInputCls} text-left`} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="ahmed.lawyer" />
@@ -5668,7 +5668,7 @@ function LoginScreen({
             <Icon d={I.lock} /> دخول
           </button>
           <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-center text-base font-semibold text-[var(--text)]">
-            من بعد ما تدخل، غادي تبقى داخل في هاد التيليفون حتى تبرك على «خروج» بنفسك — ما
+            من بعد ما تدخل، غادي تبقى داخل في هاد الهاتف حتى تبرك على «خروج» بنفسك — ما
             غاديش يعاود يطلب ليك كلمة السر كل مرة.
           </p>
           <p className="text-center text-base text-[var(--dim)]">
@@ -5680,7 +5680,7 @@ function LoginScreen({
           className="mt-5 flex w-full flex-col gap-4"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
-            if (!name.trim()) return setErr("خاص الاسم والكنية");
+            if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
             if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
             if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
             if (!agreedTerms) return setErr("خاصك تقرا وتوافق على شروط الاستعمال وحماية البيانات قبل ما تصيفط الطلب");
@@ -5688,8 +5688,8 @@ function LoginScreen({
             register.mutate();
           }}
         >
-          <Field label="الاسم والكنية *">
-            <input {...FIELDS.register.name} aria-label="الاسم والكنية" autoComplete="name" className={authInputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: محمد العلوي" />
+          <Field label="الاسم والاسم العائلي *">
+            <input {...FIELDS.register.name} aria-label="الاسم والاسم العائلي" autoComplete="name" className={authInputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: محمد العلوي" />
           </Field>
           <Field label="اسم الدخول *">
             <input {...FIELDS.register.username} aria-label="اسم الدخول" autoComplete="username" dir="ltr" className={`${authInputCls} text-left`} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="ahmed.lawyer" />
@@ -5903,14 +5903,14 @@ function AdminPanel({
             className="mt-4 flex flex-col gap-4"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
-              if (!name.trim()) return setErr("خاص الاسم والكنية");
+              if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
               if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
               if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
               setErr(""); setDone("");
               create.mutate();
             }}
           >
-            <Field label="الاسم والكنية *">
+            <Field label="الاسم والاسم العائلي *">
               <input {...FIELDS.adminCreateAccount.name} aria-label="اسم صاحب الحساب" className={authInputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: محمد العلوي" />
             </Field>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -6124,7 +6124,7 @@ function AdminPanel({
                       if (resetPassword.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
                       run(
                         () => api.adminResetPassword({ token, accountId: a.id, newPassword: resetPassword }),
-                        `تبدلات كلمة سر ${a.name}. قولها ليه، وغادي يخصو يدخلها في تيليفونو.`,
+                        `تبدلات كلمة سر ${a.name}. قولها ليه، وغادي يخصو يدخلها في هاتفو.`,
                       );
                       setResetId(null);
                     }}
@@ -6175,7 +6175,7 @@ function ChangePasswordCard({ token }: { token: string }) {
     onSuccess: () => {
       setCurrentPassword("");
       setNewPassword("");
-      setDone("تبدلات كلمة السر ديالك. التيليفونات الآخرين اللي داخلين بحسابك تسد عليهم.");
+      setDone("تبدلات كلمة السر ديالك. الهواتف الأخرى اللي داخلين بحسابك تسد عليها.");
     },
     onError: (e) => setErr(e.message),
   });
