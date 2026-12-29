@@ -16,6 +16,7 @@ import {
   type TemplateCategory,
 } from "./templates";
 import { COURT_GROUPS, courtKind, courtMatches, type CourtKind } from "./courts";
+import { parseMahakimText } from "./mahakim-parse";
 
 /* كان actionFields macro ديال الـSpace كيعطي attributes للحقول؛ في السيت
    الحي proxy كيرجع {} لأي حقل (spread خاوي، بلا أي أثر على الواجهة). */
@@ -121,6 +122,16 @@ async function openMahakim(c: CaseRow) {
     if (num) await navigator.clipboard.writeText(num);
   } catch { /* الحافظة تقدر تترفض، الرقم باين في الملف */ }
   window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
+}
+/* داخل ابليكاسيو التيليفون كاين bridge: الابليكاسيو كتحل mahakim
+   في شاشة داخلية وكترجع بنص النتيجة عبر __dalilMahakimResult.
+   في المتصفح العادي ما كاينش bridge وكيبقى السلوك القديم. */
+interface DalilBridge {
+  fetchMahakim: (caseId: number, seq: string, code: string, year: string, full: string) => void;
+}
+function dalilBridge(): DalilBridge | null {
+  const b = (window as unknown as { DalilApp?: DalilBridge }).DalilApp;
+  return b && typeof b.fetchMahakim === "function" ? b : null;
 }
 function clientShareUrl(c: CaseRow): string {
   return `${window.location.origin}/c/${c.shareToken}`;
@@ -1904,13 +1915,34 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState("");
+  const [proposal, setProposal] = useState<{ rawText: string; extracted: boolean } | null>(null);
+  const inApp = dalilBridge() !== null;
+
+  /* الابليكاسيو كترجع بنص نتيجة محاكم: كنستخرجو اقتراح ونعمرو الخانات،
+     والكاتب كيراجع ويعدل ويوافق بيدو — ما كيتسجل والو بوحدو. */
+  useEffect(() => {
+    const w = window as unknown as {
+      __dalilMahakimResult?: (caseId: number, rawText: string) => void;
+    };
+    const prev = w.__dalilMahakimResult;
+    w.__dalilMahakimResult = (caseId: number, rawText: string) => {
+      if (caseId !== caseRow.id) return;
+      const p = parseMahakimText(rawText ?? "");
+      if (p.action) setAction(p.action);
+      if (p.nextSessionDate) setNextDate(p.nextSessionDate);
+      setProposal({ rawText: p.rawText, extracted: Boolean(p.action || p.nextSessionDate) });
+      setErr("");
+    };
+    return () => { w.__dalilMahakimResult = prev; };
+  }, [caseRow.id]);
+
   const updates = [...(caseRow.updates ?? [])].sort((a, b) => b.createdAt - a.createdAt);
   const latest = updates[0];
 
   const add = useMutation({
     mutationFn: () =>
       api.addCaseUpdate({ token: vp.token, caseId: caseRow.id, action: action.trim(), nextSessionDate: nextDate, note: note.trim() }),
-    onSuccess: () => { invalidate(); setAction(""); setNextDate(""); setNote(""); setErr(""); },
+    onSuccess: () => { invalidate(); setAction(""); setNextDate(""); setNote(""); setErr(""); setProposal(null); },
     onError: (e) => setErr(e.message),
   });
   const share = useMutation({
@@ -1931,13 +1963,56 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
     <>
       <SectionTitle>جديد الملف</SectionTitle>
       <div className="flex flex-col gap-3">
-        <button type="button" className={primaryBtn} onClick={() => void openMahakim(caseRow)}>
-          <Icon d={I.scale} /> شوف في محاكم
+        <button
+          type="button"
+          className={primaryBtn}
+          onClick={() => {
+            const bridge = dalilBridge();
+            if (bridge) {
+              bridge.fetchMahakim(
+                caseRow.id,
+                caseRow.caseSeq ?? "",
+                caseRow.caseCode ?? "",
+                caseRow.caseYear ?? "",
+                fullCaseNumber(caseRow),
+              );
+            } else {
+              void openMahakim(caseRow);
+            }
+          }}
+        >
+          <Icon d={I.scale} /> Mahakim.ma
           {fullCaseNumber(caseRow) ? <span dir="ltr">({fullCaseNumber(caseRow)})</span> : null}
         </button>
         <p className="-mt-1 text-base text-[var(--dim)]">
-          الرقم الكامل كيتنسخ بوحدو: لصقو في خانات تتبع الملفات في mahakim.ma، واختار المحكمة.
+          {inApp
+            ? "كتتحل محاكم داخل الابليكاسيو والرقم معمّر: اختار المحكمة ودخل رمز التحقق إلا بان، والنتيجة كترجع هنا كاقتراح تراجعو قبل ما يتسجل."
+            : "الرقم الكامل كيتنسخ بوحدو: لصقو في خانات تتبع الملفات في mahakim.ma، واختار المحكمة."}
         </p>
+        {proposal && (
+          <div className="rounded-2xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4" role="status">
+            <p className="text-lg font-bold text-[var(--text)]">
+              {proposal.extracted
+                ? "وصلات نتيجة محاكم: راجع الخانات لتحت، عدّل إلا خاص، وضغط «زيد الجديد» باش تتسجل."
+                : "وصلات صفحة محاكم ولكن ما قدرناش نستخرجو منها الجديد: شوف النص لتحت ودخل آخر إجراء بيدك."}
+            </p>
+            <details className="mt-2">
+              <summary className="cursor-pointer text-base font-semibold text-[var(--dim)]">
+                النص اللي تقرا من محاكم
+              </summary>
+              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-[var(--surface-alt)] p-3 text-sm text-[var(--text)]">
+                {proposal.rawText || "(خاوي)"}
+              </pre>
+            </details>
+            <button
+              type="button"
+              className={`${ghostBtn} mt-3`}
+              onClick={() => setProposal(null)}
+            >
+              صافي، فهمت
+            </button>
+          </div>
+        )}
         {vp.arrange && (
           <form
             className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
