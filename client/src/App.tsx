@@ -1418,9 +1418,9 @@ function TodayView({ vp }: { vp: VP }) {
       <button
         type="button"
         onClick={() => vp.goTab("docs")}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
       >
-        <span className="text-[var(--brass)]">
+        <span className="shrink-0 text-[var(--brass)]">
           <Icon d={I.file} size={30} />
         </span>
         <span className="min-w-0 flex-1">
@@ -1431,16 +1431,16 @@ function TodayView({ vp }: { vp: VP }) {
             {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة مصورة` : ""}
           </span>
         </span>
-        <Icon d={I.chevL} size={22} />
+        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
       <button
         type="button"
         onClick={openMahakimHome}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
         aria-label="تتبع ملفات القضايا، في السيت الرسمي ديال المحكمة"
       >
-        <span className="text-[var(--brass)]">
+        <span className="shrink-0 text-[var(--brass)]">
           <Icon d={I.scale} size={30} />
         </span>
         <span className="min-w-0 flex-1">
@@ -1449,16 +1449,16 @@ function TodayView({ vp }: { vp: VP }) {
             في السيت الرسمي ديال المحكمة
           </span>
         </span>
-        <Icon d={I.chevL} size={22} />
+        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
       <button
         type="button"
         onClick={() => vp.goTab("archive")}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
         aria-label="أرشيف الموكّلين، قلب على وثيقة قديمة بالاسم ولا السنة ولا رقم الملف"
       >
-        <span className="text-[var(--brass)]">
+        <span className="shrink-0 text-[var(--brass)]">
           <Icon d={I.archive} size={30} />
         </span>
         <span className="min-w-0 flex-1">
@@ -1468,16 +1468,16 @@ function TodayView({ vp }: { vp: VP }) {
             {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة في الأرشيف` : ""}
           </span>
         </span>
-        <Icon d={I.chevL} size={22} />
+        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
       <button
         type="button"
         onClick={vp.openGuide}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
         aria-label="دليل الاستعمال، شرح كيفية استعمال التطبيق خطوة بخطوة"
       >
-        <span className="text-[var(--brass)]">
+        <span className="shrink-0 text-[var(--brass)]">
           <Icon d={I.book} size={30} />
         </span>
         <span className="min-w-0 flex-1">
@@ -1486,16 +1486,16 @@ function TodayView({ vp }: { vp: VP }) {
             شرح كيفية استعمال التطبيق خطوة بخطوة، من طلب الحساب إلى رابط الموكّل
           </span>
         </span>
-        <Icon d={I.chevL} size={22} />
+        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
       <button
         type="button"
         onClick={vp.openTeam}
-        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
         aria-label="المكتب والفريق، زيد الأعضاء وأسند المهام لكل واحد"
       >
-        <span className="text-[var(--brass)]">
+        <span className="shrink-0 text-[var(--brass)]">
           <Icon d={I.users} size={30} />
         </span>
         <span className="min-w-0 flex-1">
@@ -1508,7 +1508,7 @@ function TodayView({ vp }: { vp: VP }) {
                 : "زيد الكاتب ولا الفريق ديالك، وأسند المهام لكل واحد بلا ما تعيط ليه"}
           </span>
         </span>
-        <Icon d={I.chevL} size={22} />
+        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
       <button
@@ -1688,7 +1688,7 @@ function PlanningView({ vp }: { vp: VP }) {
 
   return (
     <div>
-      <h1 className="text-3xl font-bold text-[var(--text)]">البلانينغ</h1>
+      <h1 className="text-3xl font-bold text-[var(--text)]">التخطيط</h1>
 
       <div className="mt-4 flex gap-2">
         {[
@@ -2763,10 +2763,10 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
       <button
         type="button"
         onClick={() => vp.goTab("archive")}
-        className="dalil-gold-card mt-4 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        className="dalil-gold-card mt-4 flex min-h-16 w-full items-center gap-3.5 ps-5 pe-4 py-3.5 text-start"
         aria-label={`أرشيف ${client.name}`}
       >
-        <span className="text-[var(--brass)]"><Icon d={I.archive} size={30} /></span>
+        <span className="shrink-0 text-[var(--brass)]"><Icon d={I.archive} size={30} /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-lg font-bold text-[var(--text)]">أرشيف {client.name}</span>
           <span className="block text-base text-[var(--dim)]">
@@ -2776,7 +2776,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
               : ""}
           </span>
         </span>
-        <Icon d={I.chevL} size={22} />
+        <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
       </button>
 
       <SectionTitle
@@ -4139,7 +4139,7 @@ function TemplateCard({
         <span className="block text-lg font-bold text-[var(--text)]">{template.title}</span>
         <span className="block text-base text-[var(--dim)]">{template.hint}</span>
       </span>
-      <Icon d={I.chevL} size={22} />
+      <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
     </button>
   );
 }
@@ -4901,6 +4901,10 @@ function AuthShell({
           <p className="mt-2 text-center text-lg text-[var(--dim)]">{sub}</p>
           {children}
         </div>
+        <p className="mx-auto mt-4 max-w-md pb-4 text-center text-sm leading-relaxed text-[var(--dim)]">
+          أداة مساعدة مستقلة لتنظيم المكتب، لا تمثل وزارة العدل أو المحاكم. الروابط
+          الخارجية تفتح المصدر الرسمي مباشرة.
+        </p>
       </main>
     </div>
   );
@@ -5415,6 +5419,13 @@ function TermsPage({ onClose }: { onClose: () => void }) {
       body: [
         "«دليل المحامي والكتّاب» أداة تنظيم فقط: كتعاون المحامي ولا الكاتب ينظم الموكّلين والملفات والجلسات والمهام والوثائق ديالو.",
         "الخدمة ماشي استشارة قانونية، وما كتعوضش رأي المحامي ولا النصوص القانونية الجارية بها العمل.",
+      ],
+    },
+    {
+      title: "استقلالية الخدمة",
+      body: [
+        "هاد التطبيق أداة مساعدة مستقلة لتنظيم خدمة المكتب، وما كيمثلش وزارة العدل ولا المحاكم ولا أي جهة رسمية، وما عندو حتى صفة رسمية.",
+        "الروابط الخارجية اللي في الخدمة (بحال تتبع ملفات القضايا) كتحل المصدر الرسمي مباشرة، والمعلومات الرسمية والتأكيد كيبقاو عند الجهة الرسمية صاحبة الموقع.",
       ],
     },
     {
@@ -6324,7 +6335,7 @@ function PublicCaseView({ token }: { token: string }) {
 /* ---------- App ---------- */
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "today", label: "اليوم", icon: I.sun },
-  { key: "planning", label: "البلانينغ", icon: I.calendar },
+  { key: "planning", label: "التخطيط", icon: I.calendar },
   { key: "cases", label: "الملفات", icon: I.folder },
   { key: "clients", label: "الموكّلين", icon: I.users },
   { key: "archive", label: "الأرشيف", icon: I.archive },
@@ -6488,14 +6499,14 @@ export function App() {
     <div dir="rtl" lang="ar" className="min-h-dvh-safe bg-[var(--bg)]">
       <SafeAreaTopScrim backgroundColor="#061e44" />
 
-      <header className="dalil-header sticky top-0 z-30 overflow-hidden px-4 pb-3 pt-safe">
-        <div className="dalil-title-row relative mx-auto mt-2 w-full max-w-2xl">
+      <header className="dalil-header sticky top-0 z-30 overflow-hidden px-3 pb-2 pt-safe">
+        <div className="dalil-title-row relative mx-auto mt-1 w-full max-w-2xl">
           <CrownImg className="dalil-crown-header dalil-crown-side-start" />
           <p className="text-xl font-extrabold text-white">دليل المحامي والكتّاب</p>
           <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
         </div>
         {data?.account && (
-          <div className="mx-auto mt-2 flex max-w-2xl flex-wrap items-center justify-between gap-2">
+          <div className="mx-auto mt-1.5 flex max-w-2xl flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <p className="flex min-w-0 items-center gap-2 text-base font-bold text-[var(--text)]">
               <Icon d={I.users} size={22} />
               <span className="truncate">
@@ -6506,12 +6517,12 @@ export function App() {
                   : ""}
               </span>
             </p>
-            <div className="flex gap-2">
+            <div className="dalil-scroll-x flex max-w-full gap-1.5 overflow-x-auto pb-0.5">
               {data.isAdmin && (
                 <button
                   type="button"
                   onClick={() => setShowAdmin(true)}
-                  className="relative flex min-h-12 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]"
+                  className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
                 >
                   <Icon d={I.users} size={20} /> الحسابات
                   {data.pendingCount > 0 && (
@@ -6527,7 +6538,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowTeam(true)}
-                className="relative flex min-h-12 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]"
+                className="relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
               >
                 <Icon d={I.users} size={20} /> الفريق
                 {(data.office?.members.length ?? 1) > 1 && (
@@ -6539,7 +6550,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowTerms(true)}
-                className="flex min-h-12 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]"
+                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
               >
                 <Icon d={I.file} size={20} /> الشروط والبيانات
               </button>
@@ -6547,7 +6558,7 @@ export function App() {
                 type="button"
                 onClick={() => logout.mutate()}
                 disabled={logout.isPending}
-                className="flex min-h-12 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]"
+                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--text)]"
               >
                 <Icon d={I.lock} size={20} /> خروج
               </button>
@@ -6555,7 +6566,7 @@ export function App() {
           </div>
         )}
         <div
-          className="mx-auto mt-2 grid max-w-2xl grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1"
+          className="mx-auto mt-1.5 grid max-w-2xl grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1"
           role="group"
           aria-label="وضع الاستعمال"
         >
@@ -6563,7 +6574,7 @@ export function App() {
             type="button"
             aria-pressed={mode === "simple"}
             onClick={() => switchMode("simple")}
-            className={`min-h-13 rounded-xl px-3 py-3 text-lg font-bold ${
+            className={`min-h-11 rounded-xl px-3 py-1.5 text-base font-bold ${
               mode === "simple" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"
             }`}
           >
@@ -6573,14 +6584,14 @@ export function App() {
             type="button"
             aria-pressed={mode === "arrange"}
             onClick={() => switchMode("arrange")}
-            className={`min-h-13 rounded-xl px-3 py-3 text-lg font-bold ${
+            className={`min-h-11 rounded-xl px-3 py-1.5 text-base font-bold ${
               mode === "arrange" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"
             }`}
           >
             الترتيب
           </button>
         </div>
-        <p className="mx-auto mt-1 max-w-2xl text-center text-sm text-[var(--dim)]">
+        <p className="mx-auto mt-1 max-w-2xl text-center text-sm leading-snug text-[var(--dim)]">
           {arrange
             ? "وضع الترتيب: زيد وعدل الموكّلين والملفات والمواعيد ديالك."
             : "كلشي مرتب واجد: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
@@ -6606,8 +6617,8 @@ export function App() {
         {/* Tab bar lives in the sticky header, not pinned to the page
             bottom: the shell's own tab bar overlays the bottom of the
             screen on phones and hid it there. */}
-        <nav aria-label="التنقل" className="mx-auto mt-2 max-w-2xl border-t border-[var(--border)]">
-          <div className="grid grid-cols-7">
+        <nav aria-label="التنقل" className="mx-auto mt-1.5 max-w-2xl border-t border-[var(--border)]">
+          <div className="dalil-scroll-x flex overflow-x-auto">
             {TABS.map((t) => {
               const active = tab === t.key && !openCase && !openClient;
               const openTasks =
@@ -6619,16 +6630,17 @@ export function App() {
                   key={t.key}
                   type="button"
                   aria-current={active ? "page" : undefined}
-                  onClick={() => {
+                  onClick={(e) => {
                     setOpenCaseId(null);
                     setOpenClientId(null);
                     setTab(t.key);
+                    e.currentTarget.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
                   }}
-                  className={`relative flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 py-1.5 text-sm font-bold ${
+                  className={`relative flex min-h-12 min-w-[3.6rem] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-1 py-1 text-sm font-bold ${
                     active ? "bg-[var(--brass-bg)] text-[var(--brass)]" : "text-[var(--dim)]"
                   }`}
                 >
-                  <Icon d={t.icon} size={24} />
+                  <Icon d={t.icon} size={20} />
                   {t.label}
                   {openTasks > 0 && (
                     <span
@@ -6645,7 +6657,7 @@ export function App() {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 pb-36 pt-3">
+      <main className="mx-auto max-w-2xl px-4 pb-40 pt-3">
         {query.isPending && (
           <p className="py-16 text-center text-xl font-semibold text-[var(--dim)]">كيتحمل…</p>
         )}
@@ -6690,6 +6702,10 @@ export function App() {
         >
           <Icon d={I.file} size={20} /> شروط الاستعمال وحماية البيانات
         </button>
+        <p className="mx-auto mt-2 max-w-md text-center text-sm leading-relaxed text-[var(--dim)]">
+          هاد التطبيق أداة مساعدة مستقلة لتنظيم المكتب، ما كيمثلش وزارة العدل ولا
+          المحاكم. الروابط الخارجية كتحل المصدر الرسمي مباشرة.
+        </p>
       </main>
 
       {arrange && vp && (
@@ -6697,7 +6713,7 @@ export function App() {
           type="button"
           aria-label="زيد شي حاجة جديدة"
           onClick={() => setSheet({ kind: "addMenu" })}
-          className="bottom-safe-offset-24 fixed left-4 z-30 flex h-16 w-16 items-center justify-center rounded-full bg-[var(--brass)] text-white shadow-lg"
+          className="bottom-safe-fab fixed left-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--brass)] text-white shadow-lg"
         >
           <Icon d={I.plus} size={32} />
         </button>

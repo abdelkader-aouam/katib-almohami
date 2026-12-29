@@ -165,15 +165,17 @@ body {
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
 }
 .dalil-crown-flip { transform: scaleX(-1); }
-.dalil-crown-header { width: 3.2rem; }
+.dalil-crown-header { width: 2.6rem; }
 .dalil-crown-auth { width: 3.6rem; }
 @media (max-width: 380px) {
-  .dalil-crown-header { width: 2.9rem; }
+  .dalil-crown-header { width: 2.4rem; }
   .dalil-crown-auth { width: 3.4rem; }
 }
 
 /* بطاقات ذهبية كبيرة واضحة (الوثائق / Mahakim.ma) */
 .dalil-gold-card {
+  overflow: hidden;
+  overflow-wrap: break-word;
   border: 2px solid var(--brass-bright) !important;
   background: linear-gradient(135deg, var(--brass-bg), var(--surface) 130%) !important;
   box-shadow: 0 8px 22px rgba(154, 116, 20, 0.16);
@@ -186,6 +188,14 @@ body {
   color: #ffffff !important;
 }
 
+/* تمرير أفقي نظيف للتبويبات وأزرار الهيدر بلا شريط تمرير ظاهر */
+.dalil-scroll-x {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.dalil-scroll-x::-webkit-scrollbar { display: none; }
+
 /* بدائل عادية لكلاسات tailwindcss-safe-area اللي كيستعملها App.tsx */
 @utility pb-safe {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
@@ -196,6 +206,6 @@ body {
 @utility min-h-dvh-safe {
   min-height: 100dvh;
 }
-@utility bottom-safe-offset-24 {
-  bottom: calc(6rem + env(safe-area-inset-bottom));
+@utility bottom-safe-fab {
+  bottom: calc(1rem + env(safe-area-inset-bottom));
 }
