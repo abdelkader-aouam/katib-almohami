@@ -36,6 +36,25 @@ type ClientFile = Data["files"][number];
 type SavedDoc = Data["savedDocuments"][number];
 type Mode = "simple" | "arrange";
 type Account = Data["accounts"][number];
+type TeamMember = NonNullable<Data["office"]>["members"][number];
+type TeamRole = TeamMember["teamRole"];
+const TEAM_ROLE_LABEL: Record<TeamRole, string> = {
+  owner: "مول المكتب",
+  clerk: "كاتب",
+  assistant: "مساعد",
+  trainee: "محامي متدرب",
+};
+function memberName(data: Data, id: number | null | undefined): string {
+  if (!id) return "";
+  return data.office?.members.find((m) => m.id === id)?.name ?? "";
+}
+/** مهام اللي كيشوفها الداخل في «مهام اليوم»: مول المكتب كيشوف الكل،
+    والعضو كيشوف مهامو والمهام المسندة للكل. */
+function visibleTasks(data: Data): Task[] {
+  const office = data.office;
+  if (!office || office.isOwner || !data.account) return data.tasks;
+  return data.tasks.filter((t) => !t.assigneeId || t.assigneeId === data.account!.id);
+}
 type Tab = "today" | "planning" | "cases" | "clients" | "docs" | "tasks";
 
 type Sheet =
@@ -48,6 +67,7 @@ type Sheet =
   | { kind: "templatePicker"; clientId?: number; caseId?: number }
   | { kind: "template"; templateKey: string; clientId?: number; caseId?: number; savedId?: number }
   | { kind: "fileEdit"; file: ClientFile }
+  | { kind: "completeTask"; task: Task }
   | { kind: "addMenu" }
   | null;
 
@@ -107,7 +127,7 @@ const STATUS_LABEL: Record<CaseRow["status"], string> = {
   closed: "مسدودة",
 };
 /* ---------- mahakim.ma + رابط الكليان ---------- */
-const MAHAKIM_URL = "https://www.mahakim.ma/#/suivi/dossier-suivi";
+const MAHAKIM_URL = "https://www.mahakim.ma/suivi/dossier-suivi";
 function fullCaseNumber(c: CaseRow): string {
   return c.caseSeq && c.caseCode && c.caseYear
     ? `${c.caseSeq}/${c.caseCode}/${c.caseYear}`
@@ -564,6 +584,7 @@ function TaskRow({
   arrange,
   onToggle,
   onEdit,
+  data,
 }: {
   task: Task;
   caseRow?: CaseRow;
@@ -572,7 +593,11 @@ function TaskRow({
   arrange: boolean;
   onToggle: (t: Task) => void;
   onEdit: (t: Task) => void;
+  data?: Data;
 }) {
+  const teamSize = data?.office?.members.length ?? 1;
+  const assignee = data ? memberName(data, task.assigneeId) : "";
+  const doneBy = data ? memberName(data, task.doneById) : "";
   return (
     <div
       className={`flex items-center gap-3 rounded-2xl border p-3 ${
@@ -621,6 +646,18 @@ function TaskRow({
           {overdue && !task.done && <span className="font-bold text-[var(--danger)]">فات الوقت</span>}
         </span>
         {task.notes && <span className="mt-0.5 block text-base text-[var(--dim)]">{task.notes}</span>}
+        {teamSize > 1 && (
+          <span className="mt-0.5 block text-base font-semibold text-[var(--brass)]">
+            {task.assigneeId ? `مسندة لـ${assignee || "عضو"}` : "مسندة للكل"}
+            {task.done && doneBy ? ` · سالاها ${doneBy}` : ""}
+            {task.done && task.doneAt
+              ? ` · ${fmtDayShort.format(new Date(task.doneAt))}`
+              : ""}
+          </span>
+        )}
+        {task.done && task.doneNote && (
+          <span className="mt-0.5 block text-base text-[var(--ok)]">شنو دار: {task.doneNote}</span>
+        )}
       </button>
     </div>
   );
@@ -987,6 +1024,9 @@ function TaskForm({
     task?.caseId ? String(task.caseId) : presetCaseId ? String(presetCaseId) : "",
   );
   const [notes, setNotes] = useState(task?.notes ?? "");
+  const [assigneeSel, setAssigneeSel] = useState<string>(
+    task?.assigneeId ? String(task.assigneeId) : "",
+  );
   const [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: () =>
@@ -998,6 +1038,7 @@ function TaskForm({
         place,
         caseId: caseSel ? Number(caseSel) : null,
         notes,
+        assigneeId: assigneeSel ? Number(assigneeSel) : null,
         done: task?.done ?? false,
         token,
       }),
@@ -1060,12 +1101,67 @@ function TaskForm({
           ))}
         </select>
       </Field>
+      {(data.office?.members.length ?? 1) > 1 && (
+        <Field label="لمن غادي تمشي هاد المهمة؟">
+          <select aria-label="لمن مسندة المهمة" className={inputCls} value={assigneeSel} onChange={(e) => setAssigneeSel(e.target.value)}>
+            <option value="">للكل</option>
+            {data.office!.members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} · {TEAM_ROLE_LABEL[m.teamRole]}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <Field label="ملاحظات">
         <textarea {...FIELDS.saveTask.notes} aria-label="ملاحظات المهمة" className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
       <FormError msg={err} />
       <button type="submit" className={primaryBtn} disabled={save.isPending}>
         {task ? "حفظ التعديل" : "زيد المهمة"}
+      </button>
+    </form>
+  );
+}
+
+/** تعليم مهمة الفريق سالات مع كتابة شنو دار العضو، باش مول المكتب
+    يشوف التقدم بلا ما يعيط ليه. */
+function CompleteTaskForm({
+  task,
+  token,
+  onClose,
+}: {
+  task: Task;
+  token: string;
+  onClose: () => void;
+}) {
+  const invalidate = useInvalidate();
+  const [doneNote, setDoneNote] = useState("");
+  const [err, setErr] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.toggleTask({ id: task.id, done: true, doneNote: doneNote.trim(), token }),
+    onSuccess: () => { invalidate(); onClose(); },
+    onError: (e) => setErr(e.message),
+  });
+  return (
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate(); }}
+    >
+      <p className="text-lg font-bold text-[var(--text)]">{task.title}</p>
+      <Field label="شنو درتي؟ (كيشوفها مول المكتب)">
+        <textarea
+          aria-label="شنو درتي في المهمة"
+          className={inputCls}
+          rows={3}
+          value={doneNote}
+          onChange={(e) => setDoneNote(e.target.value)}
+          placeholder="مثال: جبت نسخة الحكم وحطيتها في الملف"
+        />
+      </Field>
+      <FormError msg={err} />
+      <button type="submit" className={primaryBtn} disabled={save.isPending}>
+        <Icon d={I.check} /> ساليت المهمة
       </button>
     </form>
   );
@@ -1164,6 +1260,7 @@ type VP = {
   confirmDelete: (label: string, fn: () => Promise<unknown>) => void;
   goTab: (t: Tab) => void;
   openGuide: () => void;
+  openTeam: () => void;
 };
 
 function maps(data: Data) {
@@ -1176,7 +1273,7 @@ function maps(data: Data) {
 function AgendaDay({ vp, date, emptyText }: { vp: VP; date: string; emptyText: string }) {
   const { clientById, caseById } = maps(vp.data);
   const sessions = vp.data.sessions.filter((s) => s.date === date);
-  const tasks = vp.data.tasks.filter((t) => t.date === date);
+  const tasks = visibleTasks(vp.data).filter((t) => t.date === date);
   if (sessions.length === 0 && tasks.length === 0) {
     return (
       <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
@@ -1210,6 +1307,7 @@ function AgendaDay({ vp, date, emptyText }: { vp: VP; date: string; emptyText: s
             arrange={vp.arrange}
             onToggle={vp.toggleTask}
             onEdit={(task) => vp.setSheet({ kind: "task", task })}
+            data={vp.data}
           />
         );
       })}
@@ -1232,9 +1330,10 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 /* ---------- Today ---------- */
 function TodayView({ vp }: { vp: VP }) {
   const { clientById, caseById } = maps(vp.data);
-  const overdue = vp.data.tasks.filter((t) => !t.done && t.date < vp.today);
+  const myTasks = visibleTasks(vp.data);
+  const overdue = myTasks.filter((t) => !t.done && t.date < vp.today);
   const todaySessions = vp.data.sessions.filter((s) => s.date === vp.today);
-  const todayTasks = vp.data.tasks.filter((t) => t.date === vp.today);
+  const todayTasks = myTasks.filter((t) => t.date === vp.today);
   const missingDocs = vp.data.documents.filter((d) => d.status === "missing");
   const upcomingUpdates = vp.data.cases
     .map((c) => ({ c, u: latestUpdate(c) }))
@@ -1331,6 +1430,28 @@ function TodayView({ vp }: { vp: VP }) {
 
       <button
         type="button"
+        onClick={vp.openTeam}
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
+        aria-label="المكتب والفريق، زيد الأعضاء وأسند المهام لكل واحد"
+      >
+        <span className="text-[var(--brass)]">
+          <Icon d={I.users} size={30} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-lg font-bold text-[var(--text)]">المكتب والفريق</span>
+          <span className="block text-base text-[var(--dim)]">
+            {vp.data.office && !vp.data.office.isOwner
+              ? `انت ${TEAM_ROLE_LABEL[vp.data.office.myRole]} في مكتب ${vp.data.office.ownerName} · ${vp.data.office.members.length} في الفريق`
+              : (vp.data.office?.members.length ?? 1) > 1
+                ? `${vp.data.office!.members.length} في الفريق · أسند المهام لكل واحد وتابع شنو سالا`
+                : "زيد الكاتب ولا الفريق ديالك، وأسند المهام لكل واحد بلا ما تعيط ليه"}
+          </span>
+        </span>
+        <Icon d={I.chevL} size={22} />
+      </button>
+
+      <button
+        type="button"
         className={`${primaryBtn} mt-3 w-full`}
         onClick={() => vp.setSheet({ kind: "task", date: vp.today })}
       >
@@ -1372,6 +1493,7 @@ function TodayView({ vp }: { vp: VP }) {
                     arrange={vp.arrange}
                     onToggle={vp.toggleTask}
                     onEdit={(task) => vp.setSheet({ kind: "task", task })}
+            data={vp.data}
                   />
                 </div>
               );
@@ -1474,7 +1596,7 @@ function PlanningView({ vp }: { vp: VP }) {
   }, [vp.data.sessions]);
   const tasksByDate = useMemo(() => {
     const m = new Map<string, { open: number; overdue: boolean }>();
-    for (const t of vp.data.tasks) {
+    for (const t of visibleTasks(vp.data)) {
       const cur = m.get(t.date) ?? { open: 0, overdue: false };
       if (!t.done) {
         cur.open += 1;
@@ -1905,15 +2027,16 @@ function ClientsView({ vp }: { vp: VP }) {
 /* ---------- Tasks ---------- */
 function TasksView({ vp }: { vp: VP }) {
   const { clientById, caseById } = maps(vp.data);
+  const myTasks = visibleTasks(vp.data);
   const groups: { title: string; tasks: Task[] }[] = [
-    { title: "فات وقتها", tasks: vp.data.tasks.filter((t) => !t.done && t.date < vp.today) },
-    { title: "اليوم", tasks: vp.data.tasks.filter((t) => !t.done && t.date === vp.today) },
-    { title: "غدا", tasks: vp.data.tasks.filter((t) => !t.done && t.date === addDaysKey(vp.today, 1)) },
+    { title: "فات وقتها", tasks: myTasks.filter((t) => !t.done && t.date < vp.today) },
+    { title: "اليوم", tasks: myTasks.filter((t) => !t.done && t.date === vp.today) },
+    { title: "غدا", tasks: myTasks.filter((t) => !t.done && t.date === addDaysKey(vp.today, 1)) },
     {
       title: "من بعد",
-      tasks: vp.data.tasks.filter((t) => !t.done && t.date > addDaysKey(vp.today, 1)),
+      tasks: myTasks.filter((t) => !t.done && t.date > addDaysKey(vp.today, 1)),
     },
-    { title: "ساليتيهم", tasks: vp.data.tasks.filter((t) => t.done).slice(-20).reverse() },
+    { title: "ساليتيهم", tasks: myTasks.filter((t) => t.done).slice(-20).reverse() },
   ];
   return (
     <div>
@@ -1921,7 +2044,7 @@ function TasksView({ vp }: { vp: VP }) {
         <h1 className="text-3xl font-bold text-[var(--text)]">المهام</h1>
         <AddButton label="مهمة جديدة" onClick={() => vp.setSheet({ kind: "task" })} />
       </div>
-      {vp.data.tasks.length === 0 && (
+      {myTasks.length === 0 && (
         <p className="mt-6 rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
           مازال ما كاينة حتى مهمة. برك على «مهمة جديدة» وعمر شنو خاصك تدير، إمتى، وفين.
         </p>
@@ -1949,6 +2072,7 @@ function TasksView({ vp }: { vp: VP }) {
                         arrange
                         onToggle={vp.toggleTask}
                         onEdit={(task) => vp.setSheet({ kind: "task", task })}
+            data={vp.data}
                       />
                       {(
                         <button
@@ -2447,6 +2571,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
                   arrange={vp.arrange}
                   onToggle={vp.toggleTask}
                   onEdit={(task) => vp.setSheet({ kind: "task", task })}
+            data={vp.data}
                 />
               </div>
             ))}
@@ -4357,6 +4482,262 @@ function UsernameHint() {
 
 /** دليل الاستعمال — بالعربية الفصحى الواضحة، خطوات مرقمة،
  *  مربوط من بطاقة في الصفحة الرئيسية. نفس محتوى نسخة PDF. */
+/** المكتب والفريق: مول المكتب يزيد الأعضاء (حساب مباشر ولا رمز دعوة)،
+    يحيدهم فوراً، والعضو كيشوف الفريق ويقدر يخرج. المهام كتسند من
+    استمارة المهمة، وكل عضو كيشوف مهامو في «مهام اليوم». */
+function TeamPage({
+  data,
+  token,
+  onClose,
+  confirmDelete,
+}: {
+  data: Data;
+  token: string;
+  onClose: () => void;
+  confirmDelete: (label: string, fn: () => Promise<unknown>) => void;
+}) {
+  const invalidate = useInvalidate();
+  const office = data.office;
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [teamRole, setTeamRole] = useState<"clerk" | "assistant" | "trainee">("clerk");
+  const [inviteRole, setInviteRole] = useState<"clerk" | "assistant" | "trainee">("clerk");
+  const [inviteCode, setInviteCode] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+
+  const act = useMutation({
+    mutationFn: async (fn: () => Promise<unknown>) => fn(),
+    onSuccess: () => invalidate(),
+    onError: (e) => setErr(e.message),
+  });
+  const run = (fn: () => Promise<unknown>, okMsg: string) => {
+    setErr(""); setDone("");
+    act.mutate(fn, { onSuccess: () => setDone(okMsg) });
+  };
+  const createMember = useMutation({
+    mutationFn: () =>
+      api.officeCreateMember({ token, name: name.trim(), username, password, teamRole }),
+    onSuccess: () => {
+      setDone(`تزاد ${name.trim()} للفريق. عطيه اسم الدخول «${username.trim().toLowerCase()}» وكلمة السر اللي درتي ليه، وغادي يدخل يلقى مهام المكتب وملفاتو.`);
+      setName(""); setUsername(""); setPassword("");
+      invalidate();
+    },
+    onError: (e) => setErr(e.message),
+  });
+  const createInvite = useMutation({
+    mutationFn: () => api.officeCreateInvite({ token, teamRole: inviteRole }),
+    onSuccess: (r) => {
+      setInviteCode(r.code);
+      setDone("تصايب رمز الدعوة. صيفطو للعضو، ملي يطلب حساب يدخلو في خانة «رمز الدعوة» ويدخل نيشان للفريق. الرمز صالح 7 أيام ولاستعمال واحد.");
+      invalidate();
+    },
+    onError: (e) => setErr(e.message),
+  });
+
+  if (!office) return null;
+  const roleSelect = (
+    value: "clerk" | "assistant" | "trainee",
+    onChange: (v: "clerk" | "assistant" | "trainee") => void,
+    label: string,
+  ) => (
+    <Field label={label}>
+      <select
+        aria-label={label}
+        className={inputCls}
+        value={value}
+        onChange={(e) => onChange(e.target.value as "clerk" | "assistant" | "trainee")}
+      >
+        <option value="clerk">كاتب</option>
+        <option value="assistant">مساعد</option>
+        <option value="trainee">محامي متدرب</option>
+      </select>
+    </Field>
+  );
+
+  return (
+    <div dir="rtl" lang="ar" className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label="المكتب والفريق">
+      <div className="mx-auto max-w-2xl px-4 pb-safe pt-safe">
+        <div className="flex items-center justify-between gap-3 py-3">
+          <button type="button" onClick={onClose} className="flex min-h-12 items-center gap-2 text-lg font-bold text-[var(--brass)]">
+            <Icon d={I.back} size={22} /> رجوع
+          </button>
+        </div>
+        <div className="dalil-title-row relative mx-auto w-full max-w-2xl">
+          <CrownImg className="dalil-crown-header dalil-crown-side-start" />
+          <p className="text-xl font-extrabold text-[var(--text)]">دليل المحامي والكتّاب</p>
+          <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
+        </div>
+        <h1 className="mt-3 text-center text-3xl font-bold text-[var(--text)]">المكتب والفريق</h1>
+        <p className="mt-2 text-center text-lg text-[var(--dim)]">
+          {office.isOwner
+            ? "انت مول المكتب: زيد الفريق ديالك، أسند المهام لكل واحد، وتابع شنو سالا بلا ما تعيط ليهم."
+            : `انت ${TEAM_ROLE_LABEL[office.myRole]} في مكتب ${office.ownerName}: كتشوف مهامك وملفات المكتب، وملي تسالي مهمة علمها وكتب شنو درتي.`}
+        </p>
+
+        <FormError msg={err} />
+        {done && (
+          <p role="status" className="mt-3 rounded-2xl bg-[var(--ok-bg)] px-4 py-3 text-base font-semibold text-[var(--ok)]">{done}</p>
+        )}
+
+        <section className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h2 className="text-xl font-bold text-[var(--text)]">أعضاء الفريق ({office.members.length})</h2>
+          <div className="mt-3 flex flex-col gap-3">
+            {office.members.map((m) => (
+              <div key={m.id} className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-lg font-bold text-[var(--text)]">
+                      {m.name}
+                      {data.account?.id === m.id ? " (انت)" : ""}
+                    </p>
+                    <p className="text-base text-[var(--dim)]" dir="ltr">{m.username}</p>
+                  </div>
+                  <Badge tone={m.isOwner ? "brass" : "dim"}>{TEAM_ROLE_LABEL[m.teamRole]}</Badge>
+                </div>
+                {office.isOwner && !m.isOwner && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`صفة ${m.name}`}
+                      className="min-h-11 rounded-xl border-2 border-[var(--border)] bg-[var(--surface)] px-3 text-base font-bold text-[var(--text)]"
+                      value={m.teamRole}
+                      onChange={(e) =>
+                        run(
+                          () => api.officeSetMemberRole({ token, memberId: m.id, teamRole: e.target.value }),
+                          `تبدلات صفة ${m.name}.`,
+                        )
+                      }
+                    >
+                      <option value="clerk">كاتب</option>
+                      <option value="assistant">مساعد</option>
+                      <option value="trainee">محامي متدرب</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="flex min-h-11 items-center gap-1 px-2 text-base font-bold text-[var(--danger)]"
+                      onClick={() =>
+                        confirmDelete(
+                          `تحيد ${m.name} من الفريق؟ غادي تنقطع صلتو بالمكتب فوراً وما يبقى يشوف حتى حاجة منو.`,
+                          () => api.officeRemoveMember({ token, memberId: m.id }),
+                        )
+                      }
+                    >
+                      <Icon d={I.trash} size={18} /> حيد من الفريق
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {!office.isOwner && (
+            <button
+              type="button"
+              className="mt-4 flex min-h-12 items-center gap-2 text-base font-bold text-[var(--danger)]"
+              onClick={() =>
+                confirmDelete(
+                  "تخرج من فريق هاد المكتب؟ غادي ترجع لحسابك وخدمتك الشخصية.",
+                  () => api.officeLeave({ token }),
+                )
+              }
+            >
+              <Icon d={I.x} size={20} /> اخرج من الفريق
+            </button>
+          )}
+        </section>
+
+        {office.isOwner && (
+          <>
+            <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <h2 className="text-xl font-bold text-[var(--text)]">زيد عضو بحسابو</h2>
+              <p className="mt-1 text-base text-[var(--dim)]">
+                صايب ليه حساب بسميتو وكلمة سر ديالو، وغادي يدخل يلقى المكتب: المهام والملفات والزبناء.
+              </p>
+              <form
+                className="mt-4 flex flex-col gap-4"
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  if (!name.trim()) return setErr("خاص الاسم والكنية");
+                  if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
+                  if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
+                  setErr(""); setDone("");
+                  createMember.mutate();
+                }}
+              >
+                <Field label="الاسم والكنية *">
+                  <input aria-label="اسم العضو" className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: يوسف الكاتب" />
+                </Field>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="اسم الدخول *">
+                    <input aria-label="اسم دخول العضو" dir="ltr" className={`${inputCls} text-left`} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="youssef.clerk" />
+                  </Field>
+                  <Field label="كلمة السر *">
+                    <input aria-label="كلمة سر العضو" type="password" dir="ltr" className={`${inputCls} text-left`} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••" />
+                  </Field>
+                </div>
+                <UsernameHint />
+                {roleSelect(teamRole, setTeamRole, "صفة العضو")}
+                <button type="submit" className={primaryBtn} disabled={createMember.isPending}>
+                  <Icon d={I.plus} /> زيد العضو للفريق
+                </button>
+              </form>
+            </section>
+
+            <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <h2 className="text-xl font-bold text-[var(--text)]">ولا صيفط ليه رمز دعوة</h2>
+              <p className="mt-1 text-base text-[var(--dim)]">
+                العضو كيطلب حساب بنفسو ويدخل الرمز، وكيدخل نيشان للفريق بلا انتظار موافقة.
+              </p>
+              <div className="mt-4 flex flex-col gap-4">
+                {roleSelect(inviteRole, setInviteRole, "صفة العضو المدعو")}
+                <button
+                  type="button"
+                  className={primaryBtn}
+                  disabled={createInvite.isPending}
+                  onClick={() => { setErr(""); setDone(""); createInvite.mutate(); }}
+                >
+                  <Icon d={I.plus} /> صايب رمز دعوة
+                </button>
+                {inviteCode && (
+                  <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-4 text-center text-2xl font-extrabold tracking-wider text-[var(--text)]" dir="ltr">
+                    {inviteCode}
+                  </p>
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        {office.isOwner && office.members.length === 1 && (
+          <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <h2 className="text-xl font-bold text-[var(--text)]">عندك رمز دعوة من مكتب آخر؟</h2>
+            <p className="mt-1 text-base text-[var(--dim)]">
+              دخلو هنا وغادي تولي عضو في فريق داك المكتب، وخدمتك الشخصية كتبقى محفوظة عندك.
+            </p>
+            <form
+              className="mt-4 flex flex-col gap-4"
+              onSubmit={(e: FormEvent) => {
+                e.preventDefault();
+                if (!joinCode.trim()) return setErr("دخل رمز الدعوة");
+                run(() => api.officeJoin({ token, inviteCode: joinCode.trim() }), "دخلتي لفريق المكتب.");
+              }}
+            >
+              <Field label="رمز الدعوة">
+                <input aria-label="رمز الدعوة" dir="ltr" className={`${inputCls} text-left`} value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="DALIL-XXXXXX-XXXXXX" />
+              </Field>
+              <button type="submit" className={primaryBtn} disabled={act.isPending}>
+                ادخل للفريق
+              </button>
+            </form>
+          </section>
+        )}
+        <div className="pb-12" />
+      </div>
+    </div>
+  );
+}
+
 function GuidePage({ onClose }: { onClose: () => void }) {
   const sections: { title: string; steps: string[] }[] = [
   {
@@ -4464,6 +4845,22 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     ]
   },
   {
+    "title": "١١. المكتب والفريق وإسناد المهام",
+    "steps": [
+      "كل حساب هو صاحب مكتبه: بياناته (الزبناء والملفات والمهام) هي بيانات المكتب.",
+      "لإضافة الفريق، اضغط بطاقة «المكتب والفريق» في الصفحة الرئيسية.",
+      "يمكن لصاحب المكتب إنشاء حساب لكل عضو (كاتب أو مساعد أو محامٍ متدرب) باسم دخول وكلمة سر خاصين به، أو إرسال رمز دعوة إليه.",
+      "رمز الدعوة صالح سبعة أيام ولاستعمال واحد: يُدخله العضو في خانة «رمز الدعوة» عند طلب الحساب، فيُفعَّل حسابه ويدخل إلى الفريق مباشرة دون انتظار موافقة المدير.",
+      "عند كتابة مهمة جديدة، اختر لمن تذهب: لعضو بعينه من الفريق أو للجميع.",
+      "كل عضو يرى في «مهام اليوم» مهامه والمهام المسندة للجميع، وصاحب المكتب يرى جميع المهام وحالتها ومن أُسندت إليه.",
+      "عند إتمام المهمة يضغط العضو «انتهيت» ويكتب ما أنجزه، فيرى صاحب المكتب من أنهاها ومتى وماذا فعل، دون حاجة إلى الاتصال به.",
+      "الأعضاء يعملون على بيانات المكتب المشتركة: الزبناء والملفات والجلسات والمهام والوثائق.",
+      "لا يستطيع العضو حذف الأعضاء ولا تغيير إعدادات المكتب ولا رؤية إدارة الحسابات؛ ذلك لصاحب المكتب وحده.",
+      "إذا غادر عضو أو حذفه صاحب المكتب، تنقطع صلته بالمكتب فورًا ولا يعود يرى شيئًا منه، ويرجع إلى حسابه وبياناته الشخصية المحفوظة.",
+      "كل مكتب معزول عن المكاتب الأخرى عزلًا كاملًا: لا يرى أي فريق بيانات مكتب آخر."
+    ]
+  },
+  {
     "title": "أسئلة شائعة",
     "steps": [
       "لا أستطيع الدخول بعد طلب الحساب؟ الحساب ينتظر موافقة المدير أولًا؛ تواصل معه لتفعيله.",
@@ -4474,7 +4871,10 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "ماذا يرى الزبون في رابطه الخاص؟ جديد ملفه فقط، دون أي بيانات شخصية أو داخلية.",
       "هل يعمل التطبيق دون اتصال؟ لا، يحتاج إلى الاتصال بالإنترنت لتصل البيانات والتحديثات وتبقى الحسابات محمية.",
       "نسيت كلمة السر؟ تواصل مع المدير ليعيد تعيينها لك.",
-      "ماذا يحدث إن لم أجدّد الاشتراك؟ يُوقَف الدخول إلى الحساب، لكن البيانات لا تُحذف وتبقى محفوظة، ويعود الحساب للعمل عند الأداء."
+      "ماذا يحدث إن لم أجدّد الاشتراك؟ يُوقَف الدخول إلى الحساب، لكن البيانات لا تُحذف وتبقى محفوظة، ويعود الحساب للعمل عند الأداء.",
+      "كيف يدخل الكاتب إلى مكتب المحامي؟ ينشئ له صاحب المكتب حسابًا من «المكتب والفريق»، أو يرسل إليه رمز دعوة يُدخله عند طلب الحساب.",
+      "هل يرى العضو بياناته الشخصية أم بيانات المكتب؟ أثناء عضويته يرى بيانات المكتب فقط، وبياناته الشخصية تبقى محفوظة وتعود إليه إذا غادر الفريق.",
+      "ماذا يحدث إذا حذف صاحب المكتب عضوًا؟ تنقطع صلة العضو بالمكتب فورًا ولا يعود يرى مهامه ولا ملفاته."
     ]
   }
 ];
@@ -4716,6 +5116,7 @@ function LoginScreen({
   const [profession, setProfession] = useState<"lawyer" | "clerk">("clerk");
   const [err, setErr] = useState("");
   const [done, setDone] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
 
@@ -4726,10 +5127,12 @@ function LoginScreen({
   });
   const register = useMutation({
     mutationFn: () =>
-      api.register({ name: name.trim(), username, password, profession }),
-    onSuccess: () => {
+      api.register({ name: name.trim(), username, password, profession, inviteCode: inviteCode.trim() }),
+    onSuccess: (r) => {
       setErr("");
-      setDone("تسجل طلب الحساب. تسنى المدير يوافق عليك، ومن بعد سجل الدخول باسم الدخول وكلمة السر ديالك.");
+      setDone(r.joinedOffice
+        ? "تصايب حسابك ودخلتي لفريق المكتب. سجل الدخول باسم الدخول وكلمة السر ديالك وغادي تلقى مهام المكتب."
+        : "تسجل طلب الحساب. تسنى المدير يوافق عليك، ومن بعد سجل الدخول باسم الدخول وكلمة السر ديالك.");
       setTab("login");
       setPassword("");
     },
@@ -4819,6 +5222,9 @@ function LoginScreen({
             <input {...FIELDS.register.password} type="password" aria-label="كلمة السر" autoComplete="new-password" dir="ltr" className={`${authInputCls} text-left`} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••" />
           </Field>
           <ProfessionSelect value={profession} onChange={setProfession} label="المهنة" />
+          <Field label="رمز الدعوة (إلا عطاه ليك مول المكتب)">
+            <input aria-label="رمز الدعوة" dir="ltr" className={`${authInputCls} text-left`} value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} placeholder="DALIL-XXXXXX-XXXXXX" />
+          </Field>
           <div className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3">
             <label className="flex items-start gap-3 text-base font-semibold text-[var(--text)]">
               <input
@@ -4839,8 +5245,8 @@ function LoginScreen({
             </button>
           </div>
           <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-base text-[var(--dim)]">
-            ملي تصيفط الطلب، المدير خاصو يوافق عليك أولا. من بعد غادي تدخل باسم الدخول وكلمة السر
-            ديالك وتلقى خدمتك بوحدها.
+            ملي تصيفط الطلب، المدير خاصو يوافق عليك أولا. إلا عندك رمز دعوة من مول مكتب،
+            دخلو وغادي يتفعل حسابك وتدخل نيشان لفريق المكتب بلا انتظار.
           </p>
           <FormError msg={err} />
           <button type="submit" className={primaryBtn} disabled={register.isPending || !agreedTerms}>
@@ -5463,6 +5869,7 @@ export function App() {
   const [showAdmin, setShowAdmin] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showTeam, setShowTeam] = useState(false);
   const [tab, setTab] = useState<Tab>("today");
   const [openCaseId, setOpenCaseId] = useState<number | null>(null);
   const [openClientId, setOpenClientId] = useState<number | null>(null);
@@ -5558,7 +5965,14 @@ export function App() {
         openFile: (file, group) =>
           setViewer({ fileId: file.id, groupIds: group.map((f) => f.id) }),
         setSheet,
-        toggleTask: (t) => toggle.mutate(t),
+        toggleTask: (t) => {
+          // مهمة الفريق ملي تسالى: يكتب العضو شنو دار باش يشوفها مول المكتب.
+          if (!t.done && (data.office?.members.length ?? 1) > 1) {
+            setSheet({ kind: "completeTask", task: t });
+          } else {
+            toggle.mutate(t);
+          }
+        },
         confirmDelete: (label, fn) => {
           setConfirmErr("");
           setConfirm({ label, fn });
@@ -5569,6 +5983,7 @@ export function App() {
           setTab(t);
         },
         openGuide: () => setShowGuide(true),
+        openTeam: () => setShowTeam(true),
       }
     : null;
 
@@ -5608,6 +6023,9 @@ export function App() {
               <span className="truncate">
                 {data.account.name} · {professionLabel(data.account.profession)}
                 {data.account.role === "admin" ? " · مدير" : ""}
+                {data.office && !data.office.isOwner
+                  ? ` · ${TEAM_ROLE_LABEL[data.office.myRole]} في مكتب ${data.office.ownerName}`
+                  : ""}
               </span>
             </p>
             <div className="flex gap-2">
@@ -5628,6 +6046,18 @@ export function App() {
                   )}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setShowTeam(true)}
+                className="relative flex min-h-12 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]"
+              >
+                <Icon d={I.users} size={20} /> الفريق
+                {(data.office?.members.length ?? 1) > 1 && (
+                  <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--brass)] px-1 text-sm font-bold text-white">
+                    {data.office!.members.length}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setShowTerms(true)}
@@ -5704,7 +6134,7 @@ export function App() {
               const active = tab === t.key && !openCase && !openClient;
               const openTasks =
                 t.key === "tasks" && data
-                  ? data.tasks.filter((x) => !x.done && x.date <= today).length
+                  ? visibleTasks(data).filter((x) => !x.done && x.date <= today).length
                   : 0;
               return (
                 <button
@@ -5796,6 +6226,14 @@ export function App() {
 
       {showTerms && <TermsPage onClose={() => setShowTerms(false)} />}
       {showGuide && <GuidePage onClose={() => setShowGuide(false)} />}
+      {showTeam && data && vp && (
+        <TeamPage
+          data={data}
+          token={token}
+          onClose={() => setShowTeam(false)}
+          confirmDelete={vp.confirmDelete}
+        />
+      )}
 
       {viewer && vp && data && (() => {
         const file = data.files.find((f) => f.id === viewer.fileId);
@@ -5847,7 +6285,9 @@ export function App() {
                             ? (templateByKey(sheet.templateKey)?.title ?? "نموذج إداري")
                             : sheet.kind === "fileEdit"
                               ? "عدل الوثيقة المصورة"
-                              : "شنو بغيتي تزيد؟"
+                              : sheet.kind === "completeTask"
+                                ? "ساليت المهمة"
+                                : "شنو بغيتي تزيد؟"
           }
           onClose={() => setSheet(null)}
         >
@@ -5931,6 +6371,9 @@ export function App() {
           )}
           {sheet.kind === "fileEdit" && (
             <FileEditForm data={data} file={sheet.file} token={token} onClose={() => setSheet(null)} />
+          )}
+          {sheet.kind === "completeTask" && (
+            <CompleteTaskForm task={sheet.task} token={token} onClose={() => setSheet(null)} />
           )}
           {sheet.kind === "addMenu" && (
             <div className="flex flex-col gap-3">

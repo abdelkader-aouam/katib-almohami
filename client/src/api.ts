@@ -81,6 +81,28 @@ export interface Task {
   caseId: number | null;
   notes: string;
   done: boolean;
+  assigneeId: number | null;
+  createdById: number | null;
+  doneById: number | null;
+  doneAt: number | null;
+  doneNote: string;
+}
+
+export type TeamRole = "owner" | "clerk" | "assistant" | "trainee";
+export interface TeamMember {
+  id: number;
+  name: string;
+  username: string;
+  teamRole: TeamRole;
+  isOwner: boolean;
+  profession: "lawyer" | "clerk";
+}
+export interface Office {
+  ownerId: number;
+  ownerName: string;
+  isOwner: boolean;
+  myRole: TeamRole;
+  members: TeamMember[];
 }
 
 export interface ClientFile {
@@ -114,6 +136,7 @@ export interface Data {
   isPlatformOwner: boolean;
   isAdmin: boolean;
   account: Account | null;
+  office: Office | null;
   accounts: Account[];
   legacyUnclaimed: boolean;
   pendingCount: number;
@@ -130,7 +153,7 @@ interface ActionResponses {
   getAll: Data;
   setupFirstAdmin: { token: string };
   login: { token: string };
-  register: { ok: true };
+  register: { ok: true; joinedOffice?: boolean };
   logout: { ok: true };
   saveClient: { id: number };
   deleteClient: { ok: true };
@@ -159,6 +182,12 @@ interface ActionResponses {
   adminSetPrimary: { ok: true };
   adminSetPaidUntil: { ok: true };
   changeMyPassword: { ok: true };
+  officeCreateMember: { id: number };
+  officeCreateInvite: { code: string; expiresAt: number };
+  officeJoin: { ok: true };
+  officeRemoveMember: { ok: true };
+  officeSetMemberRole: { ok: true };
+  officeLeave: { ok: true };
 }
 
 export type ApiResponse<_Api, K extends keyof ActionResponses> = ActionResponses[K];
