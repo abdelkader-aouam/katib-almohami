@@ -240,16 +240,16 @@ function Icon({ d, size = 24 }: { d: string; size?: number }) {
   );
 }
 
-/** التاج الفخم اللي صيفطو المستخدم: على يمين ويسار العنوان مباشرة
+/** الميزان الذهبي اللي صيفطو المستخدم: على يمين ويسار العنوان مباشرة
     باش تبان الفخامة، متناظرين وبلا ما يزاحمو الأزرار. */
-function CrownImg({ flip = false, className = "" }: { flip?: boolean; className?: string }) {
+function ScalesImg({ flip = false, className = "" }: { flip?: boolean; className?: string }) {
   return (
     <img
-      src="/crown.webp"
+      src="/scales.webp"
       alt=""
       aria-hidden="true"
       draggable={false}
-      className={`dalil-crown ${flip ? "dalil-crown-flip" : ""} ${className}`}
+      className={`dalil-scales ${flip ? "dalil-scales-flip" : ""} ${className}`}
     />
   );
 }
@@ -4768,9 +4768,9 @@ function AuthShell({
       <SafeAreaTopScrim backgroundColor="#061e44" />
       <div className="dalil-auth-top relative overflow-hidden px-5 pb-16 pt-safe text-center text-white">
         <div className="dalil-title-row relative mx-auto mt-8 w-full max-w-2xl">
-          <CrownImg className="dalil-crown-auth dalil-crown-side-start" />
+          <ScalesImg className="dalil-scales-auth dalil-scales-side-start" />
           <p className="text-2xl font-extrabold">دليل المحامي والكتّاب</p>
-          <CrownImg flip className="dalil-crown-auth dalil-crown-side-end" />
+          <ScalesImg flip className="dalil-scales-auth dalil-scales-side-end" />
         </div>
       </div>
       <main className="relative mx-auto -mt-10 flex w-full max-w-md flex-col px-5 pb-safe">
@@ -4906,9 +4906,9 @@ function TeamPage({
           </button>
         </div>
         <div className="dalil-title-row relative mx-auto w-full max-w-2xl">
-          <CrownImg className="dalil-crown-header dalil-crown-side-start" />
+          <ScalesImg className="dalil-scales-header dalil-scales-side-start" />
           <p className="text-xl font-extrabold text-[var(--text)]">دليل المحامي والكتّاب</p>
-          <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
+          <ScalesImg flip className="dalil-scales-header dalil-scales-side-end" />
         </div>
         <h1 className="mt-3 text-center text-3xl font-bold text-[var(--text)]">المكتب والفريق</h1>
         <p className="mt-2 text-center text-lg text-[var(--dim)]">
@@ -5268,9 +5268,9 @@ function GuidePage({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <div className="dalil-title-row relative mx-auto w-full max-w-2xl">
-          <CrownImg className="dalil-crown-header dalil-crown-side-start" />
+          <ScalesImg className="dalil-scales-header dalil-scales-side-start" />
           <p className="text-xl font-extrabold text-[var(--text)]">دليل المحامي والكتّاب</p>
-          <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
+          <ScalesImg flip className="dalil-scales-header dalil-scales-side-end" />
         </div>
         <h1 className="mt-3 text-center text-3xl font-bold text-[var(--text)]">دليل الاستعمال</h1>
         <p className="mt-2 text-center text-lg text-[var(--dim)]">
@@ -6218,9 +6218,9 @@ function SettingsPage({
           </button>
         </div>
         <div className="dalil-title-row relative mx-auto w-full max-w-2xl">
-          <CrownImg className="dalil-crown-header dalil-crown-side-start" />
+          <ScalesImg className="dalil-scales-header dalil-scales-side-start" />
           <p className="text-xl font-extrabold text-[var(--text)]">دليل المحامي والكتّاب</p>
-          <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
+          <ScalesImg flip className="dalil-scales-header dalil-scales-side-end" />
         </div>
         <h1 className="mt-3 text-center text-3xl font-bold text-[var(--text)]">الإعدادات</h1>
         {data.account && (
@@ -6617,9 +6617,9 @@ export function App() {
 
       <header className="dalil-header sticky top-0 z-30 overflow-hidden px-3 pb-2 pt-safe">
         <div className="dalil-title-row relative mx-auto mt-1 w-full max-w-2xl">
-          <CrownImg className="dalil-crown-header dalil-crown-side-start" />
+          <ScalesImg className="dalil-scales-header dalil-scales-side-start" />
           <p className="text-xl font-extrabold text-white">دليل المحامي والكتّاب</p>
-          <CrownImg flip className="dalil-crown-header dalil-crown-side-end" />
+          <ScalesImg flip className="dalil-scales-header dalil-scales-side-end" />
         </div>
         {data?.account && (
           <div className="mx-auto mt-1.5 flex max-w-2xl flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
