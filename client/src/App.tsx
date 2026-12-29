@@ -140,30 +140,71 @@ function latestUpdate(c: CaseRow) {
    ديال النسخ القديمة (ما فيهاش نوافذ متعددة)، فإلا رجع خاوي
    كنمشيو بالرابط نيشان والابليكاسيو كتحولو للمتصفح. */
 function openMahakimFallback() {
+  /* داخل الابليكاسيو: التنقل المباشر كيمر من shouldOverrideUrlLoading
+     وكيفتح متصفح الهاتف، بينما window.open يقدر يتسد بصمت في
+     WebView القديم. في المتصفح العادي كنفتحو تبويب جديد. */
+  const inApp = Boolean((window as unknown as { DalilApp?: unknown }).DalilApp);
+  if (inApp) { window.location.href = MAHAKIM_URL; return; }
   const w = window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
   if (!w) window.location.href = MAHAKIM_URL;
 }
-async function openMahakim(c: CaseRow) {
-  const num = fullCaseNumber(c);
+async function copyMahakimNumber(num: string) {
+  if (!num) return;
   try {
-    if (num) await navigator.clipboard.writeText(num);
-  } catch { /* الحافظة تقدر تترفض، الرقم باين في الملف */ }
+    await Promise.race([
+      navigator.clipboard.writeText(num),
+      new Promise((resolve) => window.setTimeout(resolve, 700)),
+    ]);
+    return;
+  } catch { /* نجربو الطريقة القديمة لتحت */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = num;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  } catch { /* الرقم باين في الملف إلا ترفضات الحافظة */ }
+}
+async function openMahakim(c: CaseRow) {
+  await copyMahakimNumber(fullCaseNumber(c));
   openMahakimFallback();
 }
 /* داخل ابليكاسيو التيليفون كاين bridge: الابليكاسيو كتحل mahakim
    في شاشة داخلية وكترجع بنص النتيجة عبر __dalilMahakimResult.
-   في المتصفح العادي ما كاينش bridge وكيبقى السلوك القديم. */
+   النسخ القديمة (قبل 9) كانت تقدر تبقى بيضاء داخل WebView، لذلك
+   السيت ما كيستعملش الشاشة الداخلية معها: كينسخ رقم الملف وكيفتح
+   الاستمارة الرسمية في متصفح الهاتف. هكا التصليح كيوصل من السيت
+   بلا ما نعتمدوا على تحديث يدوي. في المتصفح العادي نفس البديل. */
+const MAHAKIM_INTERNAL_MIN_VERSION = 9;
 interface DalilBridge {
   fetchMahakim: (caseId: number, seq: string, code: string, year: string, full: string) => void;
+  appVersionCode?: () => number;
+  checkUpdate?: () => void;
 }
-function dalilBridge(): DalilBridge | null {
+function rawDalilBridge(): DalilBridge | null {
   const b = (window as unknown as { DalilApp?: DalilBridge }).DalilApp;
   return b && typeof b.fetchMahakim === "function" ? b : null;
+}
+function dalilBridge(): DalilBridge | null {
+  const b = rawDalilBridge();
+  if (!b) return null;
+  let version = 0;
+  try { version = typeof b.appVersionCode === "function" ? b.appVersionCode() : 0; } catch { version = 0; }
+  return version >= MAHAKIM_INTERNAL_MIN_VERSION ? b : null;
+}
+function requestAppUpdateIfOld() {
+  const b = rawDalilBridge();
+  if (!b || dalilBridge()) return;
+  try { b.checkUpdate?.(); } catch { /* التحديث ماشي شرط باش تخدم الاستمارة */ }
 }
 /* زر «تتبع ملفات القضايا» في الصفحة الرئيسية: بلا رقم ملف، غير دخول نيشان
    للسيت الرسمي. داخل الابليكاسيو كيتحل في الشاشة الداخلية (caseId 0
    يعني تصفح فقط، ما كترجع حتى نتيجة لشي ملف)، وفي المتصفح تبويب جديد. */
 function openMahakimHome() {
+  requestAppUpdateIfOld();
   const bridge = dalilBridge();
   try {
     if (bridge) { bridge.fetchMahakim(0, "", "", "", ""); return; }
@@ -2160,6 +2201,7 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
           type="button"
           className={primaryBtn}
           onClick={() => {
+            requestAppUpdateIfOld();
             const bridge = dalilBridge();
             try {
               if (!bridge) throw new Error("no bridge");
