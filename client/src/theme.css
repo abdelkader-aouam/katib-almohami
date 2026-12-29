@@ -141,6 +141,37 @@ body {
   box-shadow: 0 18px 44px rgba(6, 30, 68, 0.16);
 }
 
+/* العنوان في الوسط بالضبط: شبكة بثلاثة أعمدة متساوية (تاج | عنوان | تاج)
+   فمركز العنوان هو مركز الشاشة تماماً مهما كان عرض التاجين */
+.dalil-title-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  column-gap: 0.625rem;
+}
+.dalil-title-row > p {
+  text-align: center;
+  white-space: nowrap;
+}
+.dalil-crown-side-start { justify-self: end; }
+.dalil-crown-side-end { justify-self: start; }
+
+/* التاج الفخم على يمين ويسار العنوان مباشرة، متناظرين */
+.dalil-crown {
+  flex: none;
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+.dalil-crown-flip { transform: scaleX(-1); }
+.dalil-crown-header { width: 3.2rem; }
+.dalil-crown-auth { width: 3.6rem; }
+@media (max-width: 380px) {
+  .dalil-crown-header { width: 2.9rem; }
+  .dalil-crown-auth { width: 3.4rem; }
+}
+
 /* بطاقات ذهبية كبيرة واضحة (الوثائق / Mahakim.ma) */
 .dalil-gold-card {
   border: 2px solid var(--brass-bright) !important;
