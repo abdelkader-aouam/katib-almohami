@@ -947,7 +947,7 @@ const actions = {
   },
 
   async register(args) {
-    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والكنية' });
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والاسم العائلي' });
     const username = usernameField(args);
     const password = passwordField(args);
     const profession = professionField(args);
@@ -970,7 +970,7 @@ const actions = {
 
   /* ---------- المكتب والفريق ---------- */
   async officeCreateMember(args, ctx) {
-    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والكنية' });
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والاسم العائلي' });
     const username = usernameField(args);
     const password = passwordField(args);
     const teamRole = teamRoleField(args);
@@ -1079,7 +1079,7 @@ const actions = {
   },
 
   async adminCreateAccount(args, ctx) {
-    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والكنية' });
+    const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والاسم العائلي' });
     const username = usernameField(args);
     const password = passwordField(args);
     const profession = professionField(args);
@@ -1446,7 +1446,7 @@ const actions = {
         ownClient(ws, clientId);
       } else {
         const name = [p.newClientFirstName, p.newClientLastName].filter(Boolean).join(' ').trim();
-        if (!name) fail('خاص تختار الموكّل ولا تكتب الاسم والكنية ديالو');
+        if (!name) fail('خاص تختار الموكّل ولا تكتب الاسم والاسم العائلي ديالو');
         clientId = ws.nextIds.clients++;
         ws.clients.push({
           id: clientId, name, firstName: p.newClientFirstName, lastName: p.newClientLastName,
