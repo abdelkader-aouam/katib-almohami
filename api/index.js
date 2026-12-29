@@ -115,7 +115,7 @@ async function ensureTables() {
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ`;
-      // روابط الكليان الخاصة: غير hash ديال token كيتخزن هنا للبحث السريع.
+      // روابط الموكّل الخاصة: غير hash ديال token كيتخزن هنا للبحث السريع.
       // المكتب والفريق: مول المكتب هو صاحب workspace، والأعضاء كيدخلو
       // لبيانات مكتبو بحساباتهم. عضو في مكتب واحد فقط (member_id فريد).
       await q`CREATE TABLE IF NOT EXISTS office_members(
@@ -858,7 +858,7 @@ const own = (list, id, msg) => {
   if (!row) fail(msg);
   return row;
 };
-const ownClient = (ws, id) => own(ws.clients, id, 'هاد الكليان ما كاينش في حسابك');
+const ownClient = (ws, id) => own(ws.clients, id, 'هاد الموكّل ما كاينش في حسابك');
 const ownCase = (ws, id) => own(ws.cases, id, 'هاد الملف ما كاينش في حسابك');
 
 function deleteClientFromWs(ws, id) {
@@ -877,7 +877,7 @@ function deleteCaseFromWs(ws, id) {
   ws.sessions = ws.sessions.filter((s) => s.caseId !== id);
   ws.documents = ws.documents.filter((d) => d.caseId !== id);
   ws.tasks = ws.tasks.filter((t) => t.caseId !== id);
-  // الملفات المصورة والوثائق المحفوظة كتبقى عند الكليان بلا ملف.
+  // الملفات المصورة والوثائق المحفوظة كتبقى عند الموكّل بلا ملف.
   ws.files.forEach((f) => { if (f.caseId === id) f.caseId = null; });
   ws.savedDocuments.forEach((d) => { if (d.caseId === id) d.caseId = null; });
   ws.cases = ws.cases.filter((c) => c.id !== id);
@@ -1172,7 +1172,7 @@ const actions = {
     const { ownerId } = await requireOffice(args, ctx);
     const composed = [values.firstName, values.lastName].filter(Boolean).join(' ').trim();
     values.name = composed || values.name;
-    if (!values.name) fail('خاص اسم الكليان');
+    if (!values.name) fail('خاص اسم الموكّل');
     return mutateWs(ownerId, (ws) => {
       if (id) { Object.assign(ownClient(ws, id), values); return { id }; }
       const newId = ws.nextIds.clients++;
@@ -1264,7 +1264,7 @@ const actions = {
     });
   },
 
-  // رابط خاص بالكليان: إنشاء/تجديد (token جديد) ولا إلغاء.
+  // رابط خاص بالموكّل: إنشاء/تجديد (token جديد) ولا إلغاء.
   async setCaseShare(args, ctx) {
     const caseId = idField(args, 'caseId');
     const mode = enumField(args, 'mode', ['create', 'revoke'], 'create');
@@ -1446,7 +1446,7 @@ const actions = {
         ownClient(ws, clientId);
       } else {
         const name = [p.newClientFirstName, p.newClientLastName].filter(Boolean).join(' ').trim();
-        if (!name) fail('خاص تختار الكليان ولا تكتب الاسم والكنية ديالو');
+        if (!name) fail('خاص تختار الموكّل ولا تكتب الاسم والكنية ديالو');
         clientId = ws.nextIds.clients++;
         ws.clients.push({
           id: clientId, name, firstName: p.newClientFirstName, lastName: p.newClientLastName,
@@ -1455,7 +1455,7 @@ const actions = {
       }
       let caseId = p.caseId;
       if (caseId) {
-        if (ownCase(ws, caseId).clientId !== clientId) fail('هاد القضية ما ديال هاد الكليان');
+        if (ownCase(ws, caseId).clientId !== clientId) fail('هاد القضية ما ديال هاد الموكّل');
       } else if (p.newCaseSubject) {
         caseId = ws.nextIds.cases++;
         ws.cases.push({
@@ -1493,7 +1493,7 @@ const actions = {
       const file = own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
       ownClient(ws, values.clientId);
       if (values.caseId && ownCase(ws, values.caseId).clientId !== values.clientId) {
-        fail('هاد القضية ما ديال هاد الكليان');
+        fail('هاد القضية ما ديال هاد الموكّل');
       }
       Object.assign(file, values);
       return { ok: true };
