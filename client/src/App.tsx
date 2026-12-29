@@ -126,7 +126,7 @@ const STATUS_LABEL: Record<CaseRow["status"], string> = {
   judged: "محكومة",
   closed: "مسدودة",
 };
-/* ---------- mahakim.ma + رابط الكليان ---------- */
+/* ---------- mahakim.ma + رابط الموكّل ---------- */
 const MAHAKIM_URL = "https://www.mahakim.ma/suivi/dossier-suivi";
 function fullCaseNumber(c: CaseRow): string {
   return c.caseSeq && c.caseCode && c.caseYear
@@ -755,13 +755,13 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!firstName.trim() && !lastName.trim()) return setErr("خاص الاسم والكنية ديال الكليان");
+    if (!firstName.trim() && !lastName.trim()) return setErr("خاص الاسم والكنية ديال الموكّل");
     save.mutate();
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
-        عمر بيانات الكليان مرة وحدة، ومن بعد ملي تختارو في النماذج والوثائق غادي يلقى كلشي واجد بلا
+        عمر بيانات الموكّل مرة وحدة، ومن بعد ملي تختارو في النماذج والوثائق غادي يلقى كلشي واجد بلا
         ما يعاود يكتب السميات.
       </p>
       <div className="grid grid-cols-2 gap-3">
@@ -786,7 +786,7 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
       </Field>
       <FormError msg={err} />
       <button type="submit" className={primaryBtn} disabled={save.isPending}>
-        {client ? "حفظ التعديل" : "زيد الكليان"}
+        {client ? "حفظ التعديل" : "زيد الموكّل"}
       </button>
     </form>
   );
@@ -887,34 +887,34 @@ function CaseForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (clientSel === "new" && !newClientFirst.trim() && !newClientLast.trim())
-      return setErr("خاص الاسم والكنية ديال الكليان الجديد");
+      return setErr("خاص الاسم والكنية ديال الموكّل الجديد");
     if (!subject.trim()) return setErr("خاص موضوع القضية");
     save.mutate();
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      <Field label="الكليان *">
-        <select aria-label="الكليان" className={inputCls} value={clientSel} onChange={(e) => setClientSel(e.target.value)}>
+      <Field label="الموكّل *">
+        <select aria-label="الموكّل" className={inputCls} value={clientSel} onChange={(e) => setClientSel(e.target.value)}>
           {data.clients.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
           ))}
-          <option value="new">+ كليان جديد</option>
+          <option value="new">+ موكّل جديد</option>
         </select>
       </Field>
       {clientSel === "new" && (
         <div className="flex flex-col gap-4 rounded-2xl bg-[var(--surface-alt)] p-4">
           <div className="grid grid-cols-2 gap-3">
             <Field label="الاسم الشخصي *">
-              <input {...FIELDS.saveClient.firstName} aria-label="الاسم الشخصي ديال الكليان الجديد" className={inputCls} value={newClientFirst} onChange={(e) => setNewClientFirst(e.target.value)} />
+              <input {...FIELDS.saveClient.firstName} aria-label="الاسم الشخصي ديال الموكّل الجديد" className={inputCls} value={newClientFirst} onChange={(e) => setNewClientFirst(e.target.value)} />
             </Field>
             <Field label="الكنية *">
-              <input {...FIELDS.saveClient.lastName} aria-label="كنية الكليان الجديد" className={inputCls} value={newClientLast} onChange={(e) => setNewClientLast(e.target.value)} />
+              <input {...FIELDS.saveClient.lastName} aria-label="كنية الموكّل الجديد" className={inputCls} value={newClientLast} onChange={(e) => setNewClientLast(e.target.value)} />
             </Field>
           </div>
-          <Field label="تيليفون الكليان">
-            <input {...FIELDS.saveClient.phone} aria-label="تيليفون الكليان" className={inputCls} dir="ltr" inputMode="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} />
+          <Field label="تيليفون الموكّل">
+            <input {...FIELDS.saveClient.phone} aria-label="تيليفون الموكّل" className={inputCls} dir="ltr" inputMode="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} />
           </Field>
         </div>
       )}
@@ -1427,7 +1427,7 @@ function TodayView({ vp }: { vp: VP }) {
           <span className="block text-lg font-bold text-[var(--text)]">الوثائق الإدارية والنماذج</span>
           <span className="block text-base text-[var(--dim)]">
             {TEMPLATES.length} نموذج واجد: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود… ووثائق كل
-            كليان مجموعة عندو
+            موكّل مجموعة عندو
             {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة مصورة` : ""}
           </span>
         </span>
@@ -1456,15 +1456,15 @@ function TodayView({ vp }: { vp: VP }) {
         type="button"
         onClick={() => vp.goTab("archive")}
         className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
-        aria-label="أرشيف الزبناء، قلب على وثيقة قديمة بالاسم ولا السنة ولا رقم الملف"
+        aria-label="أرشيف الموكّلين، قلب على وثيقة قديمة بالاسم ولا السنة ولا رقم الملف"
       >
         <span className="text-[var(--brass)]">
           <Icon d={I.archive} size={30} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-lg font-bold text-[var(--text)]">أرشيف الزبناء</span>
+          <span className="block text-lg font-bold text-[var(--text)]">أرشيف الموكّلين</span>
           <span className="block text-base text-[var(--dim)]">
-            الزبون رجع بعد سنين؟ قلب بالاسم ولا السنة ولا رقم الملف وغادي تلقى وثائقو في ثواني
+            الموكّل رجع بعد سنين؟ قلب بالاسم ولا السنة ولا رقم الملف وغادي تلقى وثائقو في ثواني
             {vp.data.files.length > 0 ? ` · ${vp.data.files.length} وثيقة في الأرشيف` : ""}
           </span>
         </span>
@@ -1483,7 +1483,7 @@ function TodayView({ vp }: { vp: VP }) {
         <span className="min-w-0 flex-1">
           <span className="block text-lg font-bold text-[var(--text)]">دليل الاستعمال</span>
           <span className="block text-base text-[var(--dim)]">
-            شرح كيفية استعمال التطبيق خطوة بخطوة، من طلب الحساب إلى رابط الزبون
+            شرح كيفية استعمال التطبيق خطوة بخطوة، من طلب الحساب إلى رابط الموكّل
           </span>
         </span>
         <Icon d={I.chevL} size={22} />
@@ -1524,7 +1524,7 @@ function TodayView({ vp }: { vp: VP }) {
           <p className="text-xl font-bold text-[var(--text)]">مازال ما كاين والو مرتب</p>
           <p className="mt-2 text-lg text-[var(--dim)]">
             {vp.arrange
-              ? "بدا بزيادة أول ملف: الكليان، القضية، المحكمة، وأول جلسة."
+              ? "بدا بزيادة أول ملف: الموكّل، القضية، المحكمة، وأول جلسة."
               : "المواعيد والملفات غادي يبانو هنا ملي يترتبو."}
           </p>
           <div className="mt-3 flex flex-col gap-3">
@@ -2022,15 +2022,15 @@ function ClientsView({ vp }: { vp: VP }) {
   return (
     <div>
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-[var(--text)]">الكليان</h1>
-        {vp.arrange && <AddButton label="كليان جديد" onClick={() => vp.setSheet({ kind: "client" })} />}
+        <h1 className="text-3xl font-bold text-[var(--text)]">الموكّلين</h1>
+        {vp.arrange && <AddButton label="موكّل جديد" onClick={() => vp.setSheet({ kind: "client" })} />}
       </div>
       <div className="relative mt-4">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
           <Icon d={I.search} size={22} />
         </span>
         <input
-          aria-label="قلب في الكليان"
+          aria-label="قلب في الموكّلين"
           className={`${inputCls} pr-12`}
           placeholder="قلب بالاسم ولا التيليفون…"
           value={q}
@@ -2050,7 +2050,7 @@ function ClientsView({ vp }: { vp: VP }) {
                 type="button"
                 onClick={() => vp.openClient(c.id)}
                 className="min-w-0 flex-1 text-start"
-                aria-label={`شوف الكليان ${c.name}`}
+                aria-label={`شوف الموكّل ${c.name}`}
               >
                 <span className="block truncate text-xl font-bold text-[var(--text)]">{c.name}</span>
                 <span className="block text-base text-[var(--dim)]">
@@ -2075,9 +2075,9 @@ function ClientsView({ vp }: { vp: VP }) {
           <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
             {vp.data.clients.length === 0
               ? vp.arrange
-                ? "مازال ما كاين حتى كليان. زيد أول كليان بالزر اللي الفوق."
-                : "مازال ما كاين حتى كليان مرتب."
-              : "ما لقينا حتى كليان بهاد القلب."}
+                ? "مازال ما كاين حتى موكّل. زيد أول موكّل بالزر اللي الفوق."
+                : "مازال ما كاين حتى موكّل مرتب."
+              : "ما لقينا حتى موكّل بهاد القلب."}
           </p>
         )}
       </div>
@@ -2161,7 +2161,7 @@ function TasksView({ vp }: { vp: VP }) {
 }
 
 
-/* ---------- جديد الملف + رابط الكليان ---------- */
+/* ---------- جديد الملف + رابط الموكّل ---------- */
 function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow; client?: Client }) {
   const invalidate = useInvalidate();
   const [action, setAction] = useState("");
@@ -2284,8 +2284,8 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
             <Field label="تاريخ الجلسة الجاية">
               <input aria-label="تاريخ الجلسة الجاية" type="date" className={inputCls} value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
             </Field>
-            <Field label="ملاحظة للكليان (اختياري)">
-              <textarea aria-label="ملاحظة للكليان" className={inputCls} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: جيب معاك بطاقة التعريف" />
+            <Field label="ملاحظة للموكّل (اختياري)">
+              <textarea aria-label="ملاحظة للموكّل" className={inputCls} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: جيب معاك بطاقة التعريف" />
             </Field>
             <FormError msg={err} />
             <button type="submit" className={primaryBtn} disabled={add.isPending}>زيد الجديد</button>
@@ -2318,10 +2318,10 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
         )}
       </div>
 
-      <SectionTitle>رابط الكليان</SectionTitle>
+      <SectionTitle>رابط الموكّل</SectionTitle>
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="text-base text-[var(--dim)]">
-          رابط خاص بهاد الملف بوحدو: الكليان يشوف آخر جديد والجلسة الجاية والوثائق الناقصة، بلا حساب
+          رابط خاص بهاد الملف بوحدو: الموكّل يشوف آخر جديد والجلسة الجاية والوثائق الناقصة، بلا حساب
           وبلا ما يشوف حتى ملف آخر.
         </p>
         {caseRow.shareToken ? (
@@ -2354,7 +2354,7 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
         ) : (
           vp.arrange && (
             <button type="button" className={`${primaryBtn} mt-3`} disabled={share.isPending} onClick={() => share.mutate("create")}>
-              صايب رابط الكليان
+              صايب رابط الموكّل
             </button>
           )
         )}
@@ -2420,7 +2420,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
           )}
           {client?.phone && (
             <div>
-              <dt className="font-semibold text-[var(--dim)]">تيليفون الكليان</dt>
+              <dt className="font-semibold text-[var(--dim)]">تيليفون الموكّل</dt>
               <dd className="text-lg font-semibold text-[var(--text)]" dir="ltr">
                 {client.phone}
               </dd>
@@ -2432,7 +2432,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
           {client?.phone && (
             <>
               <a href={`tel:${client.phone.replace(/\s/g, "")}`} className={`${ghostBtn} flex-1`}>
-                <Icon d={I.phone} size={20} /> عيط للكليان
+                <Icon d={I.phone} size={20} /> عيط للموكّل
               </a>
               <a href={waLink(client.phone)} target="_blank" rel="noreferrer" className={`${ghostBtn} flex-1`}>
                 واتساب
@@ -2655,7 +2655,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
             className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
             onClick={() =>
               vp.confirmDelete(
-                `تحيد ملف «${caseRow.subject}» ديال ${client?.name ?? ""}؟ الوثائق المصورة غادي تبقى مجموعة عند الكليان.`,
+                `تحيد ملف «${caseRow.subject}» ديال ${client?.name ?? ""}؟ الوثائق المصورة غادي تبقى مجموعة عند الموكّل.`,
                 async () => {
                   await api.deleteCase({ token: vp.token, id: caseRow.id });
                   onBack();
@@ -2671,7 +2671,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
   );
 }
 
-/* ---------- Client detail: بيانات الكليان وقضاياه ووثائق كل قضية ---------- */
+/* ---------- Client detail: بيانات الموكّل وقضاياه ووثائق كل قضية ---------- */
 function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: () => void }) {
   const cases = vp.data.cases.filter((c) => c.clientId === client.id);
   const allFiles = vp.data.files.filter((f) => f.clientId === client.id);
@@ -2684,7 +2684,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         <Icon d={I.back} size={22} /> رجع
       </button>
       <div className="mt-2 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-        <p className="text-base font-bold text-[var(--brass)]">بيانات الكليان</p>
+        <p className="text-base font-bold text-[var(--brass)]">بيانات الموكّل</p>
         <h1 className="mt-1 text-2xl font-bold text-[var(--text)]">{client.name}</h1>
         <dl className="mt-3 grid grid-cols-2 gap-3 text-base">
           <div>
@@ -2746,7 +2746,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
             className={primaryBtn}
             onClick={() => vp.setSheet({ kind: "templatePicker", clientId: client.id })}
           >
-            <Icon d={I.file} /> عمر نموذج بهاد الكليان
+            <Icon d={I.file} /> عمر نموذج بهاد الموكّل
           </button>
           {vp.arrange && (
             <button
@@ -2754,7 +2754,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
               className={primaryBtn}
               onClick={() => vp.setSheet({ kind: "upload", clientId: client.id })}
             >
-              <Icon d={I.camera} /> صور وثيقة لهاد الكليان
+              <Icon d={I.camera} /> صور وثيقة لهاد الموكّل
             </button>
           )}
         </div>
@@ -2832,7 +2832,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         })}
         {cases.length === 0 && (
           <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-            هاد الكليان ما عندو حتى قضية حتى دابا.
+            هاد الموكّل ما عندو حتى قضية حتى دابا.
           </p>
         )}
       </div>
@@ -2848,7 +2848,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
       </SectionTitle>
       {generalFiles.length === 0 && allFiles.length === 0 ? (
         <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-          مازال ما كاينة حتى وثيقة مصورة عند هاد الكليان.
+          مازال ما كاينة حتى وثيقة مصورة عند هاد الموكّل.
         </p>
       ) : generalFiles.length === 0 ? (
         <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
@@ -2887,7 +2887,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
           className="mt-8 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
           onClick={() =>
             vp.confirmDelete(
-              `تحيد الكليان «${client.name}» بقضاياه ووثائقه المصورة كاملين؟`,
+              `تحيد الموكّل «${client.name}» بقضاياه ووثائقه المصورة كاملين؟`,
               async () => {
                 await api.deleteClient({ token: vp.token, id: client.id });
                 onBack();
@@ -2895,7 +2895,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
             )
           }
         >
-          <Icon d={I.trash} size={20} /> حيد الكليان
+          <Icon d={I.trash} size={20} /> حيد الموكّل
         </button>
       )}
     </div>
@@ -3251,7 +3251,7 @@ function UploadForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (clientSel === "new" && !newFirst.trim() && !newLast.trim())
-      return setErr("خاص الاسم والكنية ديال الكليان الجديد");
+      return setErr("خاص الاسم والكنية ديال الموكّل الجديد");
     if (caseSel === "new" && !newCaseSubject.trim())
       return setErr("خاص موضوع القضية الجديدة");
     if (picked.length === 0) return setErr("صور الوثيقة ولا اختارها من التيليفون أولا");
@@ -3300,12 +3300,12 @@ function UploadForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
-        صور وثائق الكليان، وغادي يدخلو لأرشيفو مصنفين بالنوع والسنة والملف. تقدر تصيفط بزاف
+        صور وثائق الموكّل، وغادي يدخلو لأرشيفو مصنفين بالنوع والسنة والملف. تقدر تصيفط بزاف
         ديال الصفحات مرة وحدة، والصور الكبيرة كتصغر بوحدها قبل الرفع.
       </p>
-      <Field label="الكليان *">
+      <Field label="الموكّل *">
         <select
-          aria-label="الكليان صاحب الوثيقة"
+          aria-label="الموكّل صاحب الوثيقة"
           className={inputCls}
           value={clientSel}
           onChange={(e) => {
@@ -3318,25 +3318,25 @@ function UploadForm({
               {c.name}
             </option>
           ))}
-          <option value="new">+ كليان جديد</option>
+          <option value="new">+ موكّل جديد</option>
         </select>
       </Field>
       {clientSel === "new" && (
         <div className="flex flex-col gap-4 rounded-2xl bg-[var(--surface-alt)] p-4">
           <div className="grid grid-cols-2 gap-3">
             <Field label="الاسم الشخصي *">
-              <input {...FIELDS.uploadClientFile.newClientFirstName} aria-label="الاسم الشخصي ديال الكليان الجديد" className={inputCls} value={newFirst} onChange={(e) => setNewFirst(e.target.value)} />
+              <input {...FIELDS.uploadClientFile.newClientFirstName} aria-label="الاسم الشخصي ديال الموكّل الجديد" className={inputCls} value={newFirst} onChange={(e) => setNewFirst(e.target.value)} />
             </Field>
             <Field label="الكنية *">
-              <input {...FIELDS.uploadClientFile.newClientLastName} aria-label="كنية الكليان الجديد" className={inputCls} value={newLast} onChange={(e) => setNewLast(e.target.value)} />
+              <input {...FIELDS.uploadClientFile.newClientLastName} aria-label="كنية الموكّل الجديد" className={inputCls} value={newLast} onChange={(e) => setNewLast(e.target.value)} />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="التيليفون">
-              <input {...FIELDS.uploadClientFile.newClientPhone} aria-label="تيليفون الكليان الجديد" className={inputCls} dir="ltr" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+              <input {...FIELDS.uploadClientFile.newClientPhone} aria-label="تيليفون الموكّل الجديد" className={inputCls} dir="ltr" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
             </Field>
             <Field label="بطاقة التعريف (CIN)">
-              <input {...FIELDS.uploadClientFile.newClientCin} aria-label="بطاقة تعريف الكليان الجديد" className={inputCls} value={newCin} onChange={(e) => setNewCin(e.target.value)} />
+              <input {...FIELDS.uploadClientFile.newClientCin} aria-label="بطاقة تعريف الموكّل الجديد" className={inputCls} value={newCin} onChange={(e) => setNewCin(e.target.value)} />
             </Field>
           </div>
         </div>
@@ -3348,7 +3348,7 @@ function UploadForm({
           value={caseSel}
           onChange={(e) => setCaseSel(e.target.value)}
         >
-          <option value="">وثيقة عامة ديال الكليان</option>
+          <option value="">وثيقة عامة ديال الموكّل</option>
           {clientCases.map((c) => (
             <option key={c.id} value={c.id}>
               {c.subject}
@@ -3461,7 +3461,7 @@ function UploadForm({
       </Field>
       <FormError msg={err} />
       <button type="submit" className={primaryBtn} disabled={!!busy}>
-        <Icon d={I.download} /> {busy || "حفظ الوثائق عند الكليان"}
+        <Icon d={I.download} /> {busy || "حفظ الوثائق عند الموكّل"}
       </button>
     </form>
   );
@@ -3541,9 +3541,9 @@ function FileEditForm({
           onChange={(e) => setArchiveYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
         />
       </Field>
-      <Field label="الكليان">
+      <Field label="الموكّل">
         <select
-          aria-label="الكليان صاحب الوثيقة"
+          aria-label="الموكّل صاحب الوثيقة"
           className={inputCls}
           value={clientSel}
           onChange={(e) => {
@@ -3560,7 +3560,7 @@ function FileEditForm({
       </Field>
       <Field label="القضية">
         <select aria-label="القضية ديال الوثيقة" className={inputCls} value={caseSel} onChange={(e) => setCaseSel(e.target.value)}>
-          <option value="">وثيقة عامة ديال الكليان</option>
+          <option value="">وثيقة عامة ديال الموكّل</option>
           {clientCases.map((c) => (
             <option key={c.id} value={c.id}>
               {c.subject}
@@ -3909,7 +3909,7 @@ function TemplateForm({
     onSuccess: (r) => {
       setCurrentSavedId(r.id);
       setErr("");
-      setNotice("تحفظات الوثيقة عند الكليان. غادي تلقاها في قسم الوثائق باش تعاود تطبعها بلا ما تكتب من جديد.");
+      setNotice("تحفظات الوثيقة عند الموكّل. غادي تلقاها في قسم الوثائق باش تعاود تطبعها بلا ما تكتب من جديد.");
       invalidate();
     },
     onError: (e) => setErr(e.message),
@@ -3958,11 +3958,11 @@ function TemplateForm({
 
       <div className="flex flex-col gap-4 rounded-2xl bg-[var(--brass-bg)] p-4">
         <p className="text-lg font-bold text-[var(--text)]">
-          اختار الكليان والقضية، وكلشي غادي يعمر بوحدو
+          اختار الموكّل والقضية، وكلشي غادي يعمر بوحدو
         </p>
-        <Field label="الكليان">
-          <select aria-label="الكليان ديال الوثيقة" className={inputCls} value={clientSel} onChange={(e) => pickClient(e.target.value)}>
-            <option value="">بلا كليان (عمر بيدك)</option>
+        <Field label="الموكّل">
+          <select aria-label="الموكّل ديال الوثيقة" className={inputCls} value={clientSel} onChange={(e) => pickClient(e.target.value)}>
+            <option value="">بلا موكّل (عمر بيدك)</option>
             {data.clients.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -4084,7 +4084,7 @@ function TemplateForm({
           disabled={save.isPending}
           onClick={() => save.mutate()}
         >
-          <Icon d={I.check} size={20} /> {currentSavedId ? "حفظ التعديل" : "حفظ عند الكليان"}
+          <Icon d={I.check} size={20} /> {currentSavedId ? "حفظ التعديل" : "حفظ عند الموكّل"}
         </button>
         <button type="button" className={ghostBtn} onClick={copyText}>
           نسخ النص
@@ -4242,7 +4242,7 @@ function TemplatePickerList({
     <div className="flex flex-col gap-4">
       <p className="text-base font-semibold text-[var(--dim)]">
         {TEMPLATES.length} نموذج واجد ديال المحكمة والإدارات. اختار النموذج، ومن بعد اختار
-        الكليان وغادي يعمر بوحدو بالبيانات ديالو.
+        الموكّل وغادي يعمر بوحدو بالبيانات ديالو.
       </p>
       <div className="relative">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
@@ -4263,8 +4263,8 @@ function TemplatePickerList({
 }
 
 
-/* ---------- أرشيف الزبناء ----------
-   الزبون يمشي ويرجع بعد سنين: كل وثيقة مصورة/PDF محفوظة عند صاحبها
+/* ---------- أرشيف الموكّلين ----------
+   الموكّل يمشي ويرجع بعد سنين: كل وثيقة مصورة/PDF محفوظة عند صاحبها
    ومصنفة بالنوع وسنة الأرشيف والملف المرتبط، والبحث كيقلب في الاسم
    ورقم الملف والنوع والسنة والعنوان والملاحظة بنتائج فورية. البيانات
    هي نفس وثائق المكتب الحالية (files) بحقول إضافية فقط، لذلك الأرشيف
@@ -4331,13 +4331,13 @@ function ArchiveView({ vp }: { vp: VP }) {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-3xl font-bold text-[var(--text)]">أرشيف الزبناء</h1>
+        <h1 className="text-3xl font-bold text-[var(--text)]">أرشيف الموكّلين</h1>
         {vp.arrange && (
           <AddButton label="زيد وثيقة" onClick={() => vp.setSheet({ kind: "upload" })} />
         )}
       </div>
       <p className="mt-2 text-lg text-[var(--dim)]">
-        وثائق كل زبون محفوظة ومصنفة بالنوع والسنة والملف. الزبون رجع بعد سنين؟ قلب بالاسم ولا
+        وثائق كل موكّل محفوظة ومصنفة بالنوع والسنة والملف. الموكّل رجع بعد سنين؟ قلب بالاسم ولا
         رقم الملف ولا النوع ولا السنة ولا كلمة في العنوان، وغادي تلقاها في ثواني.
       </p>
 
@@ -4348,7 +4348,7 @@ function ArchiveView({ vp }: { vp: VP }) {
         </div>
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-4">
           <p className="text-3xl font-bold text-[var(--text)]">{clientsWithFiles.length}</p>
-          <p className="text-base font-semibold text-[var(--dim)]">زبون عندو أرشيف</p>
+          <p className="text-base font-semibold text-[var(--dim)]">موكّل عندو أرشيف</p>
         </div>
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-4">
           <p className="text-2xl font-bold text-[var(--text)]" dir="ltr">
@@ -4363,18 +4363,18 @@ function ArchiveView({ vp }: { vp: VP }) {
           <Icon d={I.search} size={22} />
         </span>
         <input
-          aria-label="قلب في أرشيف الزبناء"
+          aria-label="قلب في أرشيف الموكّلين"
           className={`${inputCls} pr-12`}
-          placeholder="قلب: اسم الزبون، رقم الملف، حكم، 2019، عقد الكراء…"
+          placeholder="قلب: اسم الموكّل، رقم الملف، حكم، 2019، عقد الكراء…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Field label="الزبون">
-          <select aria-label="تصفية الأرشيف بالزبون" className={inputCls} value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
-            <option value="">كل الزبناء</option>
+        <Field label="الموكّل">
+          <select aria-label="تصفية الأرشيف بالموكّل" className={inputCls} value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
+            <option value="">كل الموكّلين</option>
             {clientsWithFiles.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
@@ -4465,7 +4465,7 @@ function ArchiveView({ vp }: { vp: VP }) {
                           </span>
                           <span className="mt-1 block text-base text-[var(--dim)]">
                             {[
-                              caseRow ? `الملف: ${caseRow.subject}` : "وثيقة عامة ديال الزبون",
+                              caseRow ? `الملف: ${caseRow.subject}` : "وثيقة عامة ديال الموكّل",
                               `تزادت: ${fmtFileDate.format(new Date(file.createdAt))}`,
                               file.uploadedByName ? `زادها: ${file.uploadedByName}` : "",
                             ].filter(Boolean).join(" · ")}
@@ -4586,7 +4586,7 @@ function DocumentsView({ vp }: { vp: VP }) {
       </div>
       <p className="mt-2 text-lg text-[var(--dim)]">
         {TEMPLATES.length} نموذج واجد ديال المحكمة والإدارات بالشكل الرسمي: قلب على الورقة اللي
-        محتاج، اختار الكليان وغادي تعمر بوحدها، ووثائق كل كليان مصورة ومجموعة عندو في أوراق
+        محتاج، اختار الموكّل وغادي تعمر بوحدها، ووثائق كل موكّل مصورة ومجموعة عندو في أوراق
         مرتبة.
       </p>
 
@@ -4597,7 +4597,7 @@ function DocumentsView({ vp }: { vp: VP }) {
         <input
           aria-label="قلب في الوثائق"
           className={`${inputCls} pr-12`}
-          placeholder="قلب: حجز، نفقة، شهادة سكنى، كراء، ولا اسم الكليان…"
+          placeholder="قلب: حجز، نفقة، شهادة سكنى، كراء، ولا اسم الموكّل…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -4616,7 +4616,7 @@ function DocumentsView({ vp }: { vp: VP }) {
       <SectionTitle>وثائق معمرة محفوظة</SectionTitle>
       {saved.length === 0 ? (
         <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-          مازال ما تحفظات حتى وثيقة معمرة. عمر نموذج واضغط «حفظ عند الكليان» باش تلقاه واجد مرة
+          مازال ما تحفظات حتى وثيقة معمرة. عمر نموذج واضغط «حفظ عند الموكّل» باش تلقاه واجد مرة
           أخرى.
         </p>
       ) : (
@@ -4634,13 +4634,13 @@ function DocumentsView({ vp }: { vp: VP }) {
           ) : undefined
         }
       >
-        وثائق الكليان المصورة
+        وثائق الموكّلين المصورة
       </SectionTitle>
       {groups.length === 0 ? (
         <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
           {vp.data.files.length === 0
             ? vp.arrange
-              ? "مازال ما تصورات حتى وثيقة. صور وثائق الناس من هنا، وكل كليان غادي تجمع عندو الوثائق ديالو."
+              ? "مازال ما تصورات حتى وثيقة. صور وثائق الناس من هنا، وكل موكّل غادي تجمع عندو الوثائق ديالو."
               : "مازال ما كاينة حتى وثيقة مصورة مرتبة."
             : "ما لقينا حتى وثيقة بهاد القلب."}
         </p>
@@ -5110,7 +5110,7 @@ function TeamPage({
             <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="text-xl font-bold text-[var(--text)]">زيد عضو بحسابو</h2>
               <p className="mt-1 text-base text-[var(--dim)]">
-                صايب ليه حساب بسميتو وكلمة سر ديالو، وغادي يدخل يلقى المكتب: المهام والملفات والزبناء.
+                صايب ليه حساب بسميتو وكلمة سر ديالو، وغادي يدخل يلقى المكتب: المهام والملفات والموكّلين.
               </p>
               <form
                 className="mt-4 flex flex-col gap-4"
@@ -5210,19 +5210,19 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     ]
   },
   {
-    "title": "٢. إضافة زبون",
+    "title": "٢. إضافة موكّل",
     "steps": [
-      "ادخل إلى تبويب «الزبناء»، ثم اضغط زر الإضافة.",
-      "أدخل اسم الزبون ورقم هاتفه، ويمكن إضافة رقم بطاقة التعريف الوطنية والعنوان عند الحاجة.",
-      "احفظ. يظهر الزبون في القائمة، ويمكن فتح صفحته لرؤية ملفاته ووثائقه.",
-      "يمكن تعديل بيانات الزبون أو حذفها من صفحته في أي وقت."
+      "ادخل إلى تبويب «الموكّلين»، ثم اضغط زر الإضافة.",
+      "أدخل اسم الموكّل ورقم هاتفه، ويمكن إضافة رقم بطاقة التعريف الوطنية والعنوان عند الحاجة.",
+      "احفظ. يظهر الموكّل في القائمة، ويمكن فتح صفحته لرؤية ملفاته ووثائقه.",
+      "يمكن تعديل بيانات الموكّل أو حذفها من صفحته في أي وقت."
     ]
   },
   {
     "title": "٣. إضافة ملف برقم الملف الكامل",
     "steps": [
       "ادخل إلى تبويب «الملفات»، ثم اضغط «أضف ملفًا».",
-      "اختر الزبون، أو أنشئ زبونًا جديدًا أثناء إضافة الملف.",
+      "اختر الموكّل، أو أنشئ موكّلًا جديدًا أثناء إضافة الملف.",
       "أدخل موضوع القضية والخصم ونوع الملف والمحكمة والحالة.",
       "أدخل رقم الملف الكامل كما هو في المحكمة، بصيغة: الرقم التسلسلي / الرمز / السنة، مثال: 458/1201/2026.",
       "أضف تاريخ أول جلسة إن كان معروفًا، ثم احفظ.",
@@ -5252,14 +5252,14 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     ]
   },
   {
-    "title": "٦. رابط الزبون الخاص وواتساب",
+    "title": "٦. رابط الموكّل الخاص وواتساب",
     "steps": [
-      "افتح الملف، ثم أنشئ «رابط الزبون الخاص» من داخل الملف.",
-      "أرسل الرابط إلى الزبون عبر زر واتساب، أو انسخه وأرسله بالطريقة التي تناسبك.",
-      "يفتح الزبون الرابط فيرى جديد ملفه فقط: آخر إجراء وتاريخ الجلسة المقبلة وملاحظتك له.",
-      "لا يرى الزبون رقم بطاقة التعريف ولا العنوان ولا الهاتف ولا المبالغ ولا ملاحظاتك الداخلية.",
+      "افتح الملف، ثم أنشئ «رابط الموكّل الخاص» من داخل الملف.",
+      "أرسل الرابط إلى الموكّل عبر زر واتساب، أو انسخه وأرسله بالطريقة التي تناسبك.",
+      "يفتح الموكّل الرابط فيرى جديد ملفه فقط: آخر إجراء وتاريخ الجلسة المقبلة وملاحظتك له.",
+      "لا يرى الموكّل رقم بطاقة التعريف ولا العنوان ولا الهاتف ولا المبالغ ولا ملاحظاتك الداخلية.",
       "يمكنك في أي وقت تجديد الرابط (يبطل الرابط القديم) أو إلغاؤه نهائيًا.",
-      "حدّث «جديد الملف» أولًا، ثم أرسل الرابط، ليصل الزبونَ آخرُ جديد."
+      "حدّث «جديد الملف» أولًا، ثم أرسل الرابط، ليصل الموكّلَ آخرُ جديد."
     ]
   },
   {
@@ -5267,8 +5267,8 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "steps": [
       "من الصفحة الرئيسية اضغط «الوثائق الإدارية والنماذج»، أو ادخل تبويب «الوثائق».",
       "ابحث عن النموذج المطلوب أو تصفّح الأصناف: المحكمة، التنفيذ، الأسرة، المقاطعة، العقود وغيرها.",
-      "اختر النموذج واملأ خاناته؛ تُملأ بيانات الزبون والملف تلقائيًا متى اخترتهما.",
-      "احفظ الوثيقة المملوءة تحت اسم الزبون للرجوع إليها لاحقًا.",
+      "اختر النموذج واملأ خاناته؛ تُملأ بيانات الموكّل والملف تلقائيًا متى اخترتهما.",
+      "احفظ الوثيقة المملوءة تحت اسم الموكّل للرجوع إليها لاحقًا.",
       "اطبع الوثيقة على ورق A4 بالشكل الرسمي، أو انسخ نصها.",
       "تنبيه: النماذج وسائل مساعدة على الصياغة فقط. راجع كل وثيقة وتحقّق من ملاءمتها للقضية وللقانون قبل التوقيع أو الإيداع، فالمسؤولية على من ملأها وأودعها. الشهادات الرسمية تصدر فقط عن الإدارات والمحاكم المختصة."
     ]
@@ -5287,9 +5287,9 @@ function GuidePage({ onClose }: { onClose: () => void }) {
   {
     "title": "٩. الصور وملفات PDF",
     "steps": [
-      "افتح صفحة الزبون أو الملف، ثم أضف صورة أو ملف PDF من هاتفك.",
+      "افتح صفحة الموكّل أو الملف، ثم أضف صورة أو ملف PDF من هاتفك.",
       "أعطِ الوثيقة عنوانًا وصنفًا، واربطها بملف إن أردت.",
-      "تُحفظ الوثائق المصوّرة مجموعة عند الزبون، ويمكن فتحها وتكبيرها في أي وقت.",
+      "تُحفظ الوثائق المصوّرة مجموعة عند الموكّل، ويمكن فتحها وتكبيرها في أي وقت.",
       "تُصغَّر الصور الكبيرة تلقائيًا قبل الرفع. أما ملف PDF الكبير جدًا فيجب تقسيمه أو تصغيره قبل رفعه."
     ]
   },
@@ -5305,31 +5305,31 @@ function GuidePage({ onClose }: { onClose: () => void }) {
   {
     "title": "١١. المكتب والفريق وإسناد المهام",
     "steps": [
-      "كل حساب هو صاحب مكتبه: بياناته (الزبناء والملفات والمهام) هي بيانات المكتب.",
+      "كل حساب هو صاحب مكتبه: بياناته (الموكّلين والملفات والمهام) هي بيانات المكتب.",
       "لإضافة الفريق، اضغط بطاقة «المكتب والفريق» في الصفحة الرئيسية.",
       "يمكن لصاحب المكتب إنشاء حساب لكل عضو (كاتب أو مساعد أو محامٍ متدرب) باسم دخول وكلمة سر خاصين به، أو إرسال رمز دعوة إليه.",
       "رمز الدعوة صالح سبعة أيام ولاستعمال واحد: يُدخله العضو في خانة «رمز الدعوة» عند طلب الحساب، فيُفعَّل حسابه ويدخل إلى الفريق مباشرة دون انتظار موافقة المدير.",
       "عند كتابة مهمة جديدة، اختر لمن تذهب: لعضو بعينه من الفريق أو للجميع.",
       "كل عضو يرى في «مهام اليوم» مهامه والمهام المسندة للجميع، وصاحب المكتب يرى جميع المهام وحالتها ومن أُسندت إليه.",
       "عند إتمام المهمة يضغط العضو «انتهيت» ويكتب ما أنجزه، فيرى صاحب المكتب من أنهاها ومتى وماذا فعل، دون حاجة إلى الاتصال به.",
-      "الأعضاء يعملون على بيانات المكتب المشتركة: الزبناء والملفات والجلسات والمهام والوثائق.",
+      "الأعضاء يعملون على بيانات المكتب المشتركة: الموكّلين والملفات والجلسات والمهام والوثائق.",
       "لا يستطيع العضو حذف الأعضاء ولا تغيير إعدادات المكتب ولا رؤية إدارة الحسابات؛ ذلك لصاحب المكتب وحده.",
       "إذا غادر عضو أو حذفه صاحب المكتب، تنقطع صلته بالمكتب فورًا ولا يعود يرى شيئًا منه، ويرجع إلى حسابه وبياناته الشخصية المحفوظة.",
       "كل مكتب معزول عن المكاتب الأخرى عزلًا كاملًا: لا يرى أي فريق بيانات مكتب آخر."
     ]
   },
   {
-    "title": "١٢. أرشيف الزبناء",
+    "title": "١٢. أرشيف الموكّلين",
     "steps": [
-      "ادخل إلى تبويب «الأرشيف»، أو اضغط بطاقة «أرشيف الزبناء» في الصفحة الرئيسية.",
-      "كل زبون له أرشيفه الخاص: وثائقه المصوّرة وملفات PDF مجموعة عنده ومصنفة بنوع الوثيقة وسنة الأرشيف والملف المرتبط بها، مع ملاحظة وتاريخ الإضافة واسم من أضافها.",
-      "لإضافة وثيقة، اضغط «زد وثيقة»، ثم اختر الزبون والملف المرتبط إن وجد، وحدد نوع الوثيقة وعنوانها وسنة الأرشيف، وهي سنة الوثيقة نفسها ولو كانت قديمة.",
+      "ادخل إلى تبويب «الأرشيف»، أو اضغط بطاقة «أرشيف الموكّلين» في الصفحة الرئيسية.",
+      "كل موكّل له أرشيفه الخاص: وثائقه المصوّرة وملفات PDF مجموعة عنده ومصنفة بنوع الوثيقة وسنة الأرشيف والملف المرتبط بها، مع ملاحظة وتاريخ الإضافة واسم من أضافها.",
+      "لإضافة وثيقة، اضغط «زد وثيقة»، ثم اختر الموكّل والملف المرتبط إن وجد، وحدد نوع الوثيقة وعنوانها وسنة الأرشيف، وهي سنة الوثيقة نفسها ولو كانت قديمة.",
       "صوّر الوثيقة بالكاميرا أو اختر صورة أو ملف PDF من الهاتف. تُصغَّر الصور الكبيرة تلقائيًا قبل الرفع، أما ملف PDF الكبير جدًا فيجب تقسيمه أو تصغيره قبل رفعه.",
-      "للبحث، اكتب اسم الزبون أو رقم الملف أو نوع الوثيقة أو السنة أو كلمة من العنوان أو الملاحظة؛ تظهر النتائج فورًا أثناء الكتابة.",
-      "يمكن أيضًا تصفية الأرشيف بالزبون أو بنوع الوثيقة أو بسنة الأرشيف.",
-      "إذا عاد الزبون بعد سنوات وسأل عن وثائقه، ابحث باسمه أو بسنة الوثيقة وستجدها مصنفة عنده دون تقليب الأرشيف الورقي.",
-      "افتح الوثيقة لعرضها مكبرة، أو نزّلها، أو اطبعها. ويمكن طباعة أوراق أرشيف الزبون المعروضة دفعة واحدة.",
-      "يمكن تعديل تصنيف الوثيقة وسنتها وملاحظتها ونقلها إلى زبون أو ملف آخر من زر «عدّل التصنيف».",
+      "للبحث، اكتب اسم الموكّل أو رقم الملف أو نوع الوثيقة أو السنة أو كلمة من العنوان أو الملاحظة؛ تظهر النتائج فورًا أثناء الكتابة.",
+      "يمكن أيضًا تصفية الأرشيف بالموكّل أو بنوع الوثيقة أو بسنة الأرشيف.",
+      "إذا عاد الموكّل بعد سنوات وسأل عن وثائقه، ابحث باسمه أو بسنة الوثيقة وستجدها مصنفة عنده دون تقليب الأرشيف الورقي.",
+      "افتح الوثيقة لعرضها مكبرة، أو نزّلها، أو اطبعها. ويمكن طباعة أوراق أرشيف الموكّل المعروضة دفعة واحدة.",
+      "يمكن تعديل تصنيف الوثيقة وسنتها وملاحظتها ونقلها إلى موكّل أو ملف آخر من زر «عدّل التصنيف».",
       "حذف وثائق الأرشيف لصاحب المكتب وحده؛ أعضاء الفريق يضيفون الوثائق ويبحثون فيها ويعدّلون تصنيفها، ولا يحذفونها.",
       "أرشيف كل مكتب معزول عن المكاتب الأخرى: لا يرى أي فريق أرشيف مكتب آخر."
     ]
@@ -5342,14 +5342,14 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "صفحة تتبع ملفات القضايا بيضاء أو لا تُحمَّل؟ انتظر قليلًا ثم اضغط «أعد المحاولة»، أو «افتح في المتصفح» لفتحها في متصفح الهاتف.",
       "هل يختار التطبيق المحكمة أو يدخل رمز التحقق؟ لا. اختيار المحكمة وإدخال رمز التحقق يقوم بهما الكاتب بنفسه دائمًا.",
       "هل يُحفظ جديد الملف تلقائيًا؟ لا. يعرض التطبيق اقتراحًا، ولا يُحفظ إلا بعد مراجعتك وضغطك زر الحفظ.",
-      "ماذا يرى الزبون في رابطه الخاص؟ جديد ملفه فقط، دون أي بيانات شخصية أو داخلية.",
+      "ماذا يرى الموكّل في رابطه الخاص؟ جديد ملفه فقط، دون أي بيانات شخصية أو داخلية.",
       "هل يعمل التطبيق دون اتصال؟ لا، يحتاج إلى الاتصال بالإنترنت لتصل البيانات والتحديثات وتبقى الحسابات محمية.",
       "نسيت كلمة السر؟ تواصل مع المدير ليعيد تعيينها لك.",
       "ماذا يحدث إن لم أجدّد الاشتراك؟ يُوقَف الدخول إلى الحساب، لكن البيانات لا تُحذف وتبقى محفوظة، ويعود الحساب للعمل عند الأداء.",
       "كيف يدخل الكاتب إلى مكتب المحامي؟ ينشئ له صاحب المكتب حسابًا من «المكتب والفريق»، أو يرسل إليه رمز دعوة يُدخله عند طلب الحساب.",
       "هل يرى العضو بياناته الشخصية أم بيانات المكتب؟ أثناء عضويته يرى بيانات المكتب فقط، وبياناته الشخصية تبقى محفوظة وتعود إليه إذا غادر الفريق.",
       "ماذا يحدث إذا حذف صاحب المكتب عضوًا؟ تنقطع صلة العضو بالمكتب فورًا ولا يعود يرى مهامه ولا ملفاته.",
-      "عاد زبون قديم بعد سنوات وطلب وثائقه؟ ادخل «أرشيف الزبناء» وابحث باسمه أو بسنة الوثيقة أو برقم الملف، وستظهر وثائقه المصنفة فورًا.",
+      "عاد موكّل قديم بعد سنوات وطلب وثائقه؟ ادخل «أرشيف الموكّلين» وابحث باسمه أو بسنة الوثيقة أو برقم الملف، وستظهر وثائقه المصنفة فورًا.",
       "الوثيقة قديمة وتاريخها ليس تاريخ اليوم؟ أدخل سنة الوثيقة نفسها في خانة «سنة الأرشيف» عند إضافتها، وسيبقى تاريخ الإضافة محفوظًا وحده.",
       "هل يستطيع الكاتب حذف وثيقة من الأرشيف؟ لا، الحذف لصاحب المكتب وحده؛ الكاتب يضيف ويبحث ويعدّل التصنيف فقط."
     ]
@@ -5382,7 +5382,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
         <h1 className="mt-3 text-center text-3xl font-bold text-[var(--text)]">دليل الاستعمال</h1>
         <p className="mt-2 text-center text-lg text-[var(--dim)]">
           شرح كيفية استعمال التطبيق خطوة بخطوة، من طلب الحساب إلى إرسال جديد
-          الملف إلى الزبون.
+          الملف إلى الموكّل.
         </p>
         <div className="mt-6 flex flex-col gap-6 pb-12">
           {sections.map((sec) => (
@@ -5413,7 +5413,7 @@ function TermsPage({ onClose }: { onClose: () => void }) {
     {
       title: "طبيعة الخدمة",
       body: [
-        "«دليل المحامي والكتّاب» أداة تنظيم فقط: كتعاون المحامي ولا الكاتب ينظم الكليان والملفات والجلسات والمهام والوثائق ديالو.",
+        "«دليل المحامي والكتّاب» أداة تنظيم فقط: كتعاون المحامي ولا الكاتب ينظم الموكّلين والملفات والجلسات والمهام والوثائق ديالو.",
         "الخدمة ماشي استشارة قانونية، وما كتعوضش رأي المحامي ولا النصوص القانونية الجارية بها العمل.",
       ],
     },
@@ -5427,8 +5427,8 @@ function TermsPage({ onClose }: { onClose: () => void }) {
     {
       title: "البيانات وحمايتها",
       body: [
-        "البيانات اللي كيدخلها صاحب الحساب (الكليان، أرقام بطاقة التعريف الوطنية، الملفات والوثائق) كتبقى ديال صاحب الحساب، وكتستعمل غير باش تقدم ليه الخدمة. هاد البيانات ما كتتباعش وما كتتشاركش مع أطراف أخرى.",
-        "كل حساب كيشوف غير الخدمة ديالو بوحدها. المدير كيدير الحسابات (الموافقة على الدخول، التوقيف، تبديل كلمات السر وتتبع الخلاص)، وما كيدخلش لبيانات الكليان والملفات ديال صاحب الحساب إلا بطلب المساعدة من صاحب الحساب نفسه.",
+        "البيانات اللي كيدخلها صاحب الحساب (الموكّلين، أرقام بطاقة التعريف الوطنية، الملفات والوثائق) كتبقى ديال صاحب الحساب، وكتستعمل غير باش تقدم ليه الخدمة. هاد البيانات ما كتتباعش وما كتتشاركش مع أطراف أخرى.",
+        "كل حساب كيشوف غير الخدمة ديالو بوحدها. المدير كيدير الحسابات (الموافقة على الدخول، التوقيف، تبديل كلمات السر وتتبع الخلاص)، وما كيدخلش لبيانات الموكّلين والملفات ديال صاحب الحساب إلا بطلب المساعدة من صاحب الحساب نفسه.",
         "معالجة المعطيات ذات الطابع الشخصي كتخضع للقانون رقم 09-08 المتعلق بحماية الأشخاص الذاتيين تجاه معالجة المعطيات ذات الطابع الشخصي. صاحب البيانات عندو الحق في الولوج إلى بياناته وتصحيحها وحذفها، ويقدر يمارس هاد الحقوق بالتواصل مع المدير.",
       ],
     },
@@ -5551,7 +5551,7 @@ function SetupScreen({
               onChange={(e) => setClaimLegacy(e.target.checked)}
             />
             <span>
-              الخدمة اللي كاينة دابا في التطبيق (الكليان والملفات والمهام) ديالي أنا، دخلها لحسابي.
+              الخدمة اللي كاينة دابا في التطبيق (الموكّلين والملفات والمهام) ديالي أنا، دخلها لحسابي.
               <span className="block font-normal text-[var(--dim)]">
                 إلا كانت ديال باك، خليها بلا ما تعلم: من بعد صايب ليه حسابو من «إدارة الحسابات»
                 وعطيها ليه، وغادي يلقى خدمتو واجدة في حسابو.
@@ -5619,7 +5619,7 @@ function LoginScreen({
   return (
     <AuthShell
       title={tab === "login" ? "سجل الدخول" : "طلب حساب جديد"}
-      sub="كل محامي ولا كاتب عندو حسابو وخدمتو بوحدها: الكليان والملفات والمهام ديالك ما كيشوفهم حتى واحد آخر."
+      sub="كل محامي ولا كاتب عندو حسابو وخدمتو بوحدها: الموكّلين والملفات والمهام ديالك ما كيشوفهم حتى واحد آخر."
     >
       <div className="mt-6 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1" role="group" aria-label="الدخول ولا طلب حساب">
         <button
@@ -5888,7 +5888,7 @@ function AdminPanel({
         )}
         {data.legacyUnclaimed && (
           <p className="mt-4 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
-            الخدمة القديمة (الكليان والملفات والمهام اللي كانو قبل الحسابات) باقي ما تعينات لحتى
+            الخدمة القديمة (الموكّلين والملفات والمهام اللي كانو قبل الحسابات) باقي ما تعينات لحتى
             حساب. عينها لصاحبها من الزر اللي حدا حسابو، ولا ملي تصايب ليه حساب جديد علم على
             «عطيه الخدمة القديمة».
           </p>
@@ -5934,7 +5934,7 @@ function AdminPanel({
             {data.legacyUnclaimed && (
               <label className="flex items-start gap-3 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
                 <input type="checkbox" aria-label="عطيه الخدمة القديمة" className="mt-1 h-6 w-6 shrink-0" checked={claimLegacy} onChange={(e) => setClaimLegacy(e.target.checked)} />
-                <span>عطيه الخدمة القديمة اللي كاينة دابا في التطبيق (الكليان والملفات والمهام).</span>
+                <span>عطيه الخدمة القديمة اللي كاينة دابا في التطبيق (الموكّلين والملفات والمهام).</span>
               </label>
             )}
             <label className="flex items-start gap-3 rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-base font-semibold text-[var(--text)]">
@@ -6141,7 +6141,7 @@ function AdminPanel({
                 {deleteId === a.id && (
                   <div className="mt-4 rounded-2xl bg-[var(--danger-bg)] p-4">
                     <p className="text-base font-bold text-[var(--danger)]">
-                      غادي تحيد حساب {a.name} وخدمتو كاملة (الكليان والملفات والوثائق والمهام).
+                      غادي تحيد حساب {a.name} وخدمتو كاملة (الموكّلين والملفات والوثائق والمهام).
                       هادشي ما غاديش يقدر يرجع. إلا بغيتي غير تمنعو من الدخول، «وقف الحساب» كافية.
                     </p>
                     <div className="mt-3 flex gap-3">
@@ -6215,7 +6215,7 @@ function ChangePasswordCard({ token }: { token: string }) {
 }
 
 
-/* ---------- صفحة الكليان العمومية (/c/<token>) ---------- */
+/* ---------- صفحة الموكّل العمومية (/c/<token>) ---------- */
 interface PublicCase {
   clientName: string;
   subject: string;
@@ -6326,7 +6326,7 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "today", label: "اليوم", icon: I.sun },
   { key: "planning", label: "البلانينغ", icon: I.calendar },
   { key: "cases", label: "الملفات", icon: I.folder },
-  { key: "clients", label: "الكليان", icon: I.users },
+  { key: "clients", label: "الموكّلين", icon: I.users },
   { key: "archive", label: "الأرشيف", icon: I.archive },
   { key: "docs", label: "الوثائق", icon: I.file },
   { key: "tasks", label: "المهام", icon: I.checkSquare },
@@ -6582,7 +6582,7 @@ export function App() {
         </div>
         <p className="mx-auto mt-1 max-w-2xl text-center text-sm text-[var(--dim)]">
           {arrange
-            ? "وضع الترتيب: زيد وعدل الكليان والملفات والمواعيد ديالك."
+            ? "وضع الترتيب: زيد وعدل الموكّلين والملفات والمواعيد ديالك."
             : "كلشي مرتب واجد: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
         </p>
         {data?.isAdmin && data.legacyUnclaimed && (
@@ -6739,8 +6739,8 @@ export function App() {
           title={
             sheet.kind === "client"
               ? sheet.client
-                ? "عدل الكليان"
-                : "كليان جديد"
+                ? "عدل الموكّل"
+                : "موكّل جديد"
               : sheet.kind === "case"
                 ? sheet.caseRow
                   ? "عدل الملف"
@@ -6758,7 +6758,7 @@ export function App() {
                         ? "عدل الوثيقة"
                         : "وثيقة جديدة"
                       : sheet.kind === "upload"
-                        ? "زيد وثيقة لأرشيف الزبون"
+                        ? "زيد وثيقة لأرشيف الموكّل"
                         : sheet.kind === "templatePicker"
                           ? "اختار النموذج"
                           : sheet.kind === "template"
@@ -6864,7 +6864,7 @@ export function App() {
                 <Icon d={I.folder} /> ملف قضية جديد
               </button>
               <button type="button" className={primaryBtn} onClick={() => setSheet({ kind: "client" })}>
-                <Icon d={I.users} /> كليان جديد
+                <Icon d={I.users} /> موكّل جديد
               </button>
               <button type="button" className={primaryBtn} onClick={() => setSheet({ kind: "upload" })}>
                 <Icon d={I.archive} /> زيد وثيقة للأرشيف
