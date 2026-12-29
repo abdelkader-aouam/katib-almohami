@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700;800&display=swap');
 @import "tailwindcss";
 
 @theme {
@@ -19,23 +19,28 @@
   --font-sans: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, "Noto Kufi Arabic", sans-serif;
 }
 
+/* هوية مستوحاة من روح بوابة محاكم: أزرق ملكي وذهبي،
+   بلا شعار رسمي وبلا ما تبان الخدمة جهة رسمية. */
 :root {
   color-scheme: light dark;
-  --bg: #f4f6f9;
+  --bg: #f7f4ec;
   --surface: #ffffff;
-  --surface-alt: #eef1f6;
-  --text: #16283f;
-  --dim: #5b6b7d;
-  --border: #d9e0ea;
-  --accent: #16283f;
+  --surface-alt: #eef2f8;
+  --text: #10294f;
+  --dim: #5a6a80;
+  --border: #d8dfec;
+  --accent: #0a2c5f;
+  --accent-deep: #061e44;
   --on-accent: #ffffff;
-  --brass: #a8741f;
-  --brass-bg: #faf0dc;
+  --brass: #9a7414;
+  --brass-bright: #d9a92c;
+  --brass-bg: #fbf3da;
+  --gold-line: #e3cf8f;
   --danger: #b3402e;
   --danger-bg: #fbeae6;
   --ok: #2e7d4f;
   --ok-bg: #e5f2e9;
-  --radius: 14px;
+  --radius: 16px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
   --space-muted: var(--dim);
@@ -45,16 +50,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d1521;
-    --surface: #17233a;
-    --surface-alt: #1f2f4b;
-    --text: #eef2f8;
-    --dim: #a3b1c4;
-    --border: #2b3d5c;
-    --accent: #e8c37a;
-    --on-accent: #16283f;
-    --brass: #e0b25e;
-    --brass-bg: #33290f;
+    --bg: #08172f;
+    --surface: #10264a;
+    --surface-alt: #17335f;
+    --text: #f2f5fb;
+    --dim: #aebdd2;
+    --border: #2a4470;
+    --accent: #e3b93c;
+    --accent-deep: #061e44;
+    --on-accent: #10294f;
+    --brass: #e8c35c;
+    --brass-bright: #f0cd67;
+    --brass-bg: #2c2a12;
+    --gold-line: #8a6d1f;
     --danger: #f0937f;
     --danger-bg: #3d1e16;
     --ok: #7fc79b;
@@ -64,6 +72,12 @@
 
 body {
   font-family: var(--font-sans);
+  background-color: var(--bg);
+  /* زخرفة مغربية خفيفة بزاف: شبكة معينات ذهبية شفافة */
+  background-image:
+    linear-gradient(45deg, transparent 48%, rgba(201, 162, 39, 0.055) 49%, rgba(201, 162, 39, 0.055) 51%, transparent 52%),
+    linear-gradient(-45deg, transparent 48%, rgba(10, 44, 95, 0.045) 49%, rgba(10, 44, 95, 0.045) 51%, transparent 52%);
+  background-size: 44px 44px;
 }
 
 @layer base {
@@ -73,6 +87,72 @@ body {
   input, select, textarea {
     font-size: 17px;
   }
+  button {
+    transition: transform 0.08s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  }
+  button:active {
+    transform: scale(0.985);
+  }
+  :focus-visible {
+    outline: 3px solid var(--brass-bright);
+    outline-offset: 2px;
+  }
+}
+
+/* هيدر أزرق ملكي بخط ذهبي، بحال روح بوابة محاكم */
+.dalil-header {
+  background:
+    linear-gradient(180deg, rgba(217, 169, 44, 0.16), transparent 55%),
+    linear-gradient(135deg, #0d3470 0%, #0a2c5f 55%, #061e44 100%);
+  border-bottom: 3px solid var(--brass-bright);
+  box-shadow: 0 10px 28px rgba(6, 30, 68, 0.28), inset 0 -6px 0 -3px #c1272d, inset 0 -9px 0 -6px #1e7a46;
+  color: #ffffff;
+}
+.dalil-header .text-\[var\(--text\)\] { color: #ffffff; }
+.dalil-header .text-\[var\(--dim\)\] { color: #c9d6ec; }
+.dalil-header .bg-\[var\(--surface\)\] {
+  background-color: rgba(255, 255, 255, 0.10);
+  border-color: rgba(227, 185, 60, 0.55);
+}
+.dalil-header .border-\[var\(--border\)\] { border-color: rgba(227, 185, 60, 0.45); }
+.dalil-header .bg-\[var\(--brass-bg\)\] {
+  background-color: rgba(217, 169, 44, 0.22);
+  color: #ffffff;
+}
+.dalil-header .text-\[var\(--brass\)\] { color: #f0cd67; }
+.dalil-header .bg-\[var\(--accent\)\] {
+  background-color: var(--brass-bright);
+  color: #061e44;
+}
+.dalil-header .text-\[var\(--on-accent\)\] { color: #061e44; }
+
+/* شاشة الدخول: شريط علوي ملكي وبطاقة بيضاء بحد ذهبي */
+.dalil-auth-top {
+  background:
+    radial-gradient(circle at 50% -30%, rgba(217, 169, 44, 0.35), transparent 60%),
+    linear-gradient(160deg, #0d3470 0%, #0a2c5f 55%, #061e44 100%);
+  border-bottom: 3px solid var(--brass-bright);
+  box-shadow: inset 0 -6px 0 -3px #c1272d, inset 0 -9px 0 -6px #1e7a46;
+}
+.dalil-card {
+  background: var(--surface);
+  border: 1px solid var(--gold-line);
+  border-radius: 1.75rem;
+  box-shadow: 0 18px 44px rgba(6, 30, 68, 0.16);
+}
+
+/* بطاقات ذهبية كبيرة واضحة (الوثائق / Mahakim.ma) */
+.dalil-gold-card {
+  border: 2px solid var(--brass-bright) !important;
+  background: linear-gradient(135deg, var(--brass-bg), var(--surface) 130%) !important;
+  box-shadow: 0 8px 22px rgba(154, 116, 20, 0.16);
+  border-radius: 1.5rem !important;
+}
+.dalil-navy-card {
+  background: linear-gradient(150deg, #0d3470, #061e44) !important;
+  border: 2px solid var(--brass-bright);
+  box-shadow: 0 10px 24px rgba(6, 30, 68, 0.30);
+  color: #ffffff !important;
 }
 
 /* بدائل عادية لكلاسات tailwindcss-safe-area اللي كيستعملها App.tsx */

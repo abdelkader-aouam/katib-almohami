@@ -116,12 +116,19 @@ function fullCaseNumber(c: CaseRow): string {
 function latestUpdate(c: CaseRow) {
   return [...(c.updates ?? [])].sort((a, b) => b.createdAt - a.createdAt)[0];
 }
+/* فتح mahakim بلا bridge: window.open كيتسد بصمت داخل WebView
+   ديال النسخ القديمة (ما فيهاش نوافذ متعددة)، فإلا رجع خاوي
+   كنمشيو بالرابط نيشان والابليكاسيو كتحولو للمتصفح. */
+function openMahakimFallback() {
+  const w = window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
+  if (!w) window.location.href = MAHAKIM_URL;
+}
 async function openMahakim(c: CaseRow) {
   const num = fullCaseNumber(c);
   try {
     if (num) await navigator.clipboard.writeText(num);
   } catch { /* الحافظة تقدر تترفض، الرقم باين في الملف */ }
-  window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
+  openMahakimFallback();
 }
 /* داخل ابليكاسيو التيليفون كاين bridge: الابليكاسيو كتحل mahakim
    في شاشة داخلية وكترجع بنص النتيجة عبر __dalilMahakimResult.
@@ -138,8 +145,10 @@ function dalilBridge(): DalilBridge | null {
    يعني تصفح فقط، ما كترجع حتى نتيجة لشي ملف)، وفي المتصفح تبويب جديد. */
 function openMahakimHome() {
   const bridge = dalilBridge();
-  if (bridge) bridge.fetchMahakim(0, "", "", "", "");
-  else window.open(MAHAKIM_URL, "_blank", "noopener,noreferrer");
+  try {
+    if (bridge) { bridge.fetchMahakim(0, "", "", "", ""); return; }
+  } catch { /* bridge فشل: نكملو بالبديل */ }
+  openMahakimFallback();
 }
 function clientShareUrl(c: CaseRow): string {
   return `${window.location.origin}/c/${c.shareToken}`;
@@ -166,6 +175,27 @@ function Icon({ d, size = 24 }: { d: string; size?: number }) {
       aria-hidden="true"
     >
       <path d={d} />
+    </svg>
+  );
+}
+
+/** شعارنا: تاج ذهبي فوق الميزان ونجمة خضراء صغيرة —
+    لمسة مغربية محترمة، ماشي شعار المملكة الرسمي. */
+function Logo({ size = 44 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M14 13 L17.5 6 L21 11 L24 4.5 L27 11 L30.5 6 L34 13 L33 16.5 L15 16.5 Z" fill="#e3b93c" stroke="#9a7414" strokeWidth="1" strokeLinejoin="round" />
+      <circle cx="17.5" cy="5" r="1.6" fill="#e3b93c" />
+      <circle cx="24" cy="3.6" r="1.8" fill="#e3b93c" />
+      <circle cx="30.5" cy="5" r="1.6" fill="#e3b93c" />
+      <g fill="none" stroke="#f0cd67" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M24 19v17" />
+        <path d="M17 40h14" />
+        <path d="M13 22h22" />
+        <path d="M13 22l-4 7a4.6 4.6 0 0 0 8 0l-4-7z" />
+        <path d="M35 22l-4 7a4.6 4.6 0 0 0 8 0l-4-7z" />
+      </g>
+      <path d="M24 31.5l1.1 2.4 2.6.3-1.9 1.8.5 2.6-2.3-1.3-2.3 1.3.5-2.6-1.9-1.8 2.6-.3z" fill="none" stroke="#1e9e57" strokeWidth="1.3" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -205,12 +235,12 @@ const I = {
 
 /* ---------- small UI ---------- */
 const inputCls =
-  "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base text-[var(--text)] outline-none focus:border-[var(--brass)]";
+  "w-full rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--brass-bright)]";
 const labelCls = "mb-1 block text-sm font-semibold text-[var(--dim)]";
 const primaryBtn =
-  "flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-5 text-lg font-bold text-[var(--on-accent)] disabled:opacity-50";
+  "flex min-h-14 w-full items-center justify-center gap-2 rounded-full border-2 border-[var(--brass-bright)] bg-[var(--accent)] px-5 text-lg font-extrabold text-[var(--on-accent)] shadow-[0_8px_20px_rgba(6,30,68,0.25)] disabled:opacity-50";
 const ghostBtn =
-  "flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-base font-semibold text-[var(--text)]";
+  "flex min-h-12 items-center justify-center gap-2 rounded-full border-2 border-[var(--gold-line)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -1223,7 +1253,7 @@ function TodayView({ vp }: { vp: VP }) {
       <h1 className="mt-1 text-3xl font-bold text-[var(--text)]">شنو عندك اليوم؟</h1>
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-        <div className="rounded-2xl bg-[var(--accent)] px-2 py-4 text-[var(--on-accent)]">
+        <div className="dalil-navy-card rounded-3xl px-2 py-4">
           <p className="text-3xl font-bold">{todaySessions.length}</p>
           <p className="text-base font-semibold">جلسات اليوم</p>
         </div>
@@ -1252,7 +1282,7 @@ function TodayView({ vp }: { vp: VP }) {
       <button
         type="button"
         onClick={() => vp.goTab("docs")}
-        className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-2xl border border-[var(--brass)] bg-[var(--brass-bg)] px-4 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
       >
         <span className="text-[var(--brass)]">
           <Icon d={I.file} size={30} />
@@ -1271,7 +1301,7 @@ function TodayView({ vp }: { vp: VP }) {
       <button
         type="button"
         onClick={openMahakimHome}
-        className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-2xl border border-[var(--brass)] bg-[var(--brass-bg)] px-4 text-start"
+        className="dalil-gold-card mt-3 flex min-h-16 w-full items-center gap-3 px-4 py-3 text-start"
         aria-label="Mahakim.ma، تتبع الملفات في السيت الرسمي ديال المحكمة"
       >
         <span className="text-[var(--brass)]">
@@ -1994,7 +2024,8 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
           className={primaryBtn}
           onClick={() => {
             const bridge = dalilBridge();
-            if (bridge) {
+            try {
+              if (!bridge) throw new Error("no bridge");
               bridge.fetchMahakim(
                 caseRow.id,
                 caseRow.caseSeq ?? "",
@@ -2002,7 +2033,7 @@ function CaseUpdatesAndShare({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow
                 caseRow.caseYear ?? "",
                 fullCaseNumber(caseRow),
               );
-            } else {
+            } catch {
               void openMahakim(caseRow);
             }
           }}
@@ -4260,14 +4291,19 @@ function AuthShell({
 }) {
   return (
     <div dir="rtl" lang="ar" className="min-h-screen bg-[var(--bg)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 pb-safe pt-safe">
-        <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)]">
-          <Icon d={I.scale} size={42} />
+      <SafeAreaTopScrim backgroundColor="#061e44" />
+      <div className="dalil-auth-top px-5 pb-16 pt-safe text-center text-white">
+        <span className="mx-auto mt-6 flex h-24 w-24 items-center justify-center rounded-full border-2 border-[var(--brass-bright)] bg-white/10">
+          <Logo size={64} />
         </span>
-        <h1 className="mt-4 text-center text-3xl font-bold text-[var(--text)]">{title}</h1>
-        <p className="mt-2 text-center text-lg text-[var(--dim)]">{sub}</p>
-        {children}
+        <p className="mt-3 text-2xl font-extrabold">دليل المحامي والكتاب</p>
+      </div>
+      <main className="mx-auto -mt-10 flex w-full max-w-md flex-col px-5 pb-safe">
+        <div className="dalil-card px-5 py-6">
+          <h1 className="text-center text-3xl font-extrabold text-[var(--text)]">{title}</h1>
+          <p className="mt-2 text-center text-lg text-[var(--dim)]">{sub}</p>
+          {children}
+        </div>
       </main>
     </div>
   );
@@ -5367,9 +5403,15 @@ export function App() {
 
   return (
     <div dir="rtl" lang="ar" className="min-h-dvh-safe bg-[var(--bg)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <SafeAreaTopScrim backgroundColor="#061e44" />
 
-      <header className="sticky top-0 z-30 bg-[var(--bg)]/95 px-4 pb-2 pt-safe backdrop-blur">
+      <header className="dalil-header sticky top-0 z-30 px-4 pb-3 pt-safe">
+        <div className="mx-auto mt-2 flex max-w-2xl items-center justify-center gap-2 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[var(--brass-bright)] bg-white/10">
+            <Logo size={34} />
+          </span>
+          <p className="text-xl font-extrabold text-white">دليل المحامي والكتاب</p>
+        </div>
         {data?.account && (
           <div className="mx-auto mt-2 flex max-w-2xl flex-wrap items-center justify-between gap-2">
             <p className="flex min-w-0 items-center gap-2 text-base font-bold text-[var(--text)]">
