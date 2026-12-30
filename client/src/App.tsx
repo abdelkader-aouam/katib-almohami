@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, fileToBase64 } from "./sdk-client";
 import { PdfViewer } from "./pdf-viewer";
-import { api, type ApiResponse, type FeeEntry } from "./api";
+import { api, type ApiResponse, type FeeEntry, type Deadline, type Procedure, type Original, type FeesData } from "./api";
 import {
   TEMPLATES,
   TEMPLATE_CATEGORIES,
@@ -39,10 +39,10 @@ type Account = Data["accounts"][number];
 type TeamMember = NonNullable<Data["office"]>["members"][number];
 type TeamRole = TeamMember["teamRole"];
 const TEAM_ROLE_LABEL: Record<TeamRole, string> = {
-  owner: "مول المكتب",
-  clerk: "كاتب",
+  owner: "المحامي (مول المكتب)",
+  clerk: "الكاتبة/الكاتب",
   assistant: "مساعد",
-  trainee: "محامي متدرب",
+  trainee: "المتمرن",
 };
 function memberName(data: Data, id: number | null | undefined): string {
   if (!id) return "";
@@ -79,7 +79,7 @@ function clientFinished(data: Data, clientId: number): boolean {
   return mine.length > 0 && mine.every((c) => c.archived);
 }
 
-type Tab = "today" | "planning" | "cases" | "clients" | "archive" | "docs" | "tasks";
+type Tab = "today" | "planning" | "deadlines" | "cases" | "clients" | "archive" | "docs" | "tasks";
 
 type Sheet =
   | { kind: "client"; client?: Client }
@@ -131,7 +131,7 @@ function dayLabel(key: string, today: string): string {
   return fmtDayShort.format(parseKey(key));
 }
 const WEEKDAYS = ["اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت", "أحد"];
-const CASE_TYPES = ["مدني", "أسرة", "جنحي", "شغل", "تجاري", "إداري", "عقاري", "أخرى"];
+const CASE_TYPES = ["مدني", "جنائي", "أسرة", "تجاري", "إداري", "شغل", "جنحي", "عقاري", "أخرى"];
 /* All courts live in courts.ts — picked from the list, never typed. */
 const DOC_SUGGESTIONS = [
   "بطاقة التعريف الوطنية",
@@ -146,9 +146,9 @@ const DOC_SUGGESTIONS = [
   "وصل الأداء",
 ];
 const STATUS_LABEL: Record<CaseRow["status"], string> = {
-  open: "جارية",
-  judged: "محكومة",
-  closed: "مسدودة",
+  open: "جاري",
+  judged: "محفوظ/محكوم",
+  closed: "سالا",
 };
 /* ---------- mahakim.ma + رابط الموكّل ---------- */
 const MAHAKIM_URL = "https://www.mahakim.ma/suivi/dossier-suivi";
@@ -283,11 +283,28 @@ function syncReminders(data: Data | null, settings?: ReminderSettings) {
   const st = settings ?? loadReminderSettings();
   const today = toKey(new Date());
   const limit = addDaysKey(today, 90);
-  const items = !data || data.locked || !st.enabled ? [] : activeSessions(data)
+  const sessionItems = !data || data.locked || !st.enabled ? [] : activeSessions(data)
     .filter((s) => !s.done && s.date >= today && s.date <= limit)
     .map((s) => ({ id: s.id, date: s.date, time: s.time || "", ...sessionLine(data, s) }));
+  // الآجال: تنبيه متكرر كل نهار (حتى 14 نهار قبل) حتى يتعلم «تدار».
+  const deadlineItems = !data || data.locked || !st.enabled ? [] : (data.deadlines || [])
+    .filter((d) => !d.done && d.date >= today)
+    .flatMap((d) => {
+      const c = data.cases.find((x) => x.id === d.caseId);
+      const client = c ? data.clients.find((x) => x.id === c.clientId)?.name ?? "" : "";
+      const out = [];
+      for (let i = 0; i <= 14; i++) {
+        const day = addDaysKey(d.date, -i);
+        if (day < today) break;
+        out.push({ id: 900000 + d.id * 20 + i, date: day, time: "",
+          title: `⚠️ أجل ${d.kind} — ${client}`,
+          body: `الأجل: ${fmtDay.format(parseKey(d.date))}${c ? ` · ${c.subject}` : ""} · علمو «تدار» ملي يسالي` });
+      }
+      return out;
+    });
+  const items = [...sessionItems, ...deadlineItems];
   try {
-    b.scheduleReminders(JSON.stringify({ ...st, items }));
+    b.scheduleReminders(JSON.stringify({ ...st, weekBefore: true, items }));
   } catch { /* التنبيهات ماشي شرط باش تخدم الابليكاسيو */ }
 }
 function monthSessions(data: Data, y: number, m: number): Session[] {
@@ -857,6 +874,10 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
   const [cin, setCin] = useState(client?.cin ?? "");
   const [address, setAddress] = useState(client?.address ?? "");
   const [notes, setNotes] = useState(client?.notes ?? "");
+  const [clientType, setClientType] = useState(client?.clientType ?? "person");
+  const [ice, setIce] = useState(client?.ice ?? "");
+  const [email, setEmail] = useState(client?.email ?? "");
+  const [conflict, setConflict] = useState("");
   const [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: () =>
@@ -870,6 +891,9 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
         cin,
         address,
         notes,
+        clientType,
+        ice,
+        email,
       }),
     onSuccess: () => {
       invalidate();
@@ -905,6 +929,32 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
       <Field label="العنوان">
         <input {...FIELDS.saveClient.address} aria-label="العنوان" className={inputCls} value={address} onChange={(e) => setAddress(e.target.value)} />
       </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="نوع الموكّل">
+          <select aria-label="نوع الموكّل" className={inputCls} value={clientType} onChange={(e) => setClientType(e.target.value as "person" | "company")}>
+            <option value="person">شخص</option>
+            <option value="company">شركة</option>
+          </select>
+        </Field>
+        <Field label="ICE (إلا شركة)">
+          <input aria-label="ICE" className={inputCls} dir="ltr" value={ice} onChange={(e) => setIce(e.target.value)} />
+        </Field>
+      </div>
+      <Field label="الإيميل">
+        <input aria-label="الإيميل" className={inputCls} dir="ltr" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      </Field>
+      <button type="button" className="min-h-12 rounded-full border border-[var(--border)] px-4 font-bold text-[var(--text)]"
+        onClick={async () => {
+          try {
+            const r = await api.checkConflict({ token, name: `${firstName} ${lastName}`.trim(), cin, ice, excludeClientId: client?.id ?? null });
+            setConflict(r.matches.length
+              ? `⚠️ تنبيه تضارب/تكرار: ${r.matches.map((m) => `${m.name} (${m.reasons.join("، ")}) عندو ${m.cases} ملف`).join(" · ")}`
+              : "ما كاين حتى موكّل بنفس الاسم/البطاقة/ICE.");
+          } catch (e) { setErr((e as Error).message); }
+        }}>
+        قلب على تضارب المصالح
+      </button>
+      {conflict && <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 font-semibold text-[var(--text)]">{conflict}</p>}
       <Field label="ملاحظات">
         <textarea {...FIELDS.saveClient.notes} aria-label="ملاحظات" className={inputCls} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
@@ -946,6 +996,12 @@ function CaseForm({
   const [caseYear, setCaseYear] = useState(caseRow?.caseYear ?? "");
   const [court, setCourt] = useState(caseRow?.court ?? "");
   const [opponent, setOpponent] = useState(caseRow?.opponent ?? "");
+  const [opponentLawyer, setOpponentLawyer] = useState(caseRow?.opponentLawyer ?? "");
+  const [officeNumber, setOfficeNumber] = useState(caseRow?.officeNumber ?? "");
+  const [chamber, setChamber] = useState(caseRow?.chamber ?? "");
+  const [judge, setJudge] = useState(caseRow?.judge ?? "");
+  const [stage, setStage] = useState(caseRow?.stage ?? "ابتدائي");
+  const [conflict, setConflict] = useState("");
   const [caseType, setCaseType] = useState(caseRow?.caseType ?? "مدني");
   const [status, setStatus] = useState<CaseRow["status"]>(caseRow?.status ?? "open");
   const [notes, setNotes] = useState(caseRow?.notes ?? "");
@@ -983,6 +1039,11 @@ function CaseForm({
         caseYear: caseYear.trim(),
         court,
         opponent,
+        opponentLawyer,
+        officeNumber,
+        chamber,
+        judge,
+        stage,
         caseType,
         status,
         notes,
@@ -1057,9 +1118,9 @@ function CaseForm({
         </Field>
         <Field label="الحالة">
           <select aria-label="الحالة" className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as CaseRow["status"])}>
-            <option value="open">جارية</option>
-            <option value="judged">محكومة</option>
-            <option value="closed">مسدودة</option>
+            <option value="open">جاري</option>
+            <option value="judged">محفوظ/محكوم</option>
+            <option value="closed">سالا</option>
           </select>
         </Field>
       </div>
@@ -1083,9 +1144,41 @@ function CaseForm({
           {caseSeq && caseCode && caseYear ? <> · الرقم ديالك: <span dir="ltr">{caseSeq}/{caseCode}/{caseYear}</span></> : null}
         </p>
       </Field>
-      <Field label="الخصم">
-        <input {...FIELDS.saveCase.opponent} aria-label="الخصم" className={inputCls} value={opponent} onChange={(e) => setOpponent(e.target.value)} />
-      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="الخصم">
+          <input {...FIELDS.saveCase.opponent} aria-label="الخصم" className={inputCls} value={opponent}
+            onChange={(e) => setOpponent(e.target.value)}
+            onBlur={async () => {
+              if (!opponent.trim()) return setConflict("");
+              try {
+                const r = await api.checkConflict({ token, name: opponent.trim(), cin: "", ice: "", excludeClientId: null });
+                setConflict(r.matches.length
+                  ? `⚠️ تضارب مصالح: الخصم «${opponent.trim()}» هو موكّل قديم عندك (${r.matches.map((m) => `${m.name}، ${m.cases} ملف`).join(" · ")})`
+                  : "");
+              } catch { setConflict(""); }
+            }} />
+        </Field>
+        <Field label="محامي الخصم">
+          <input aria-label="محامي الخصم" className={inputCls} value={opponentLawyer} onChange={(e) => setOpponentLawyer(e.target.value)} />
+        </Field>
+      </div>
+      {conflict && <p className="rounded-2xl bg-[var(--danger-bg)] px-4 py-3 font-bold text-[var(--danger)]">{conflict}</p>}
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="رقم المكتب">
+          <input aria-label="رقم المكتب" className={inputCls} value={officeNumber} onChange={(e) => setOfficeNumber(e.target.value)} placeholder="مثال: 2026/45" />
+        </Field>
+        <Field label="المرحلة">
+          <select aria-label="المرحلة" className={inputCls} value={stage} onChange={(e) => setStage(e.target.value)}>
+            {["ابتدائي", "استئناف", "نقض", "تنفيذ"].map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </Field>
+        <Field label="الشعبة">
+          <input aria-label="الشعبة" className={inputCls} value={chamber} onChange={(e) => setChamber(e.target.value)} />
+        </Field>
+        <Field label="القاضي المقرر">
+          <input aria-label="القاضي المقرر" className={inputCls} value={judge} onChange={(e) => setJudge(e.target.value)} />
+        </Field>
+      </div>
       {!caseRow && (
         <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[var(--brass-bg)] p-4">
           <Field label="أول جلسة (اختياري)">
@@ -1125,11 +1218,12 @@ function SessionForm({
   const [time, setTime] = useState(session?.time ?? "");
   const [courtroom, setCourtroom] = useState(session?.courtroom ?? "");
   const [result, setResult] = useState(session?.result ?? "");
+  const [postponeReason, setPostponeReason] = useState(session?.postponeReason ?? "");
   const [done, setDone] = useState(session?.done ?? false);
   const [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: () =>
-      api.saveSession({ token, id: session?.id ?? null, caseId, date, time, courtroom, result, done }),
+      api.saveSession({ token, id: session?.id ?? null, caseId, date, time, courtroom, result, done, postponeReason }),
     onSuccess: () => {
       invalidate();
       onClose();
@@ -1156,6 +1250,9 @@ function SessionForm({
       </Field>
       <Field label="شنو وقع / القرار">
         <textarea {...FIELDS.saveSession.result} aria-label="شنو وقع في الجلسة" className={inputCls} rows={3} value={result} onChange={(e) => setResult(e.target.value)} placeholder="مثال: تأجلت لاستكمال الوثائق" />
+      </Field>
+      <Field label="إلا تأجلت، لأش؟ (سبب التأجيل)">
+        <input aria-label="سبب التأجيل" className={inputCls} value={postponeReason} onChange={(e) => setPostponeReason(e.target.value)} placeholder="مثال: تأجلت لاستكمال الوثائق / غياب الخصم" />
       </Field>
       <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-lg font-semibold text-[var(--text)]">
         <input type="checkbox" className="h-7 w-7 accent-[var(--ok)]" checked={done} onChange={(e) => setDone(e.target.checked)} />
@@ -1547,6 +1644,18 @@ function TodayView({ vp }: { vp: VP }) {
       <p className="text-lg font-semibold text-[var(--brass)]">{fmtDay.format(parseKey(vp.today))}</p>
       <h1 className="mt-1 text-3xl font-bold text-[var(--text)]">شنو عندك اليوم؟</h1>
       <ViewModeNotice vp={vp} />
+      {(vp.data.deadlines || []).some((d) => !d.done && d.date <= addDaysKey(vp.today, 7)) && (
+        <button type="button" onClick={() => vp.goTab("deadlines")}
+          className="mt-4 flex min-h-16 w-full items-center gap-3 rounded-3xl border-2 border-[var(--danger)] bg-[var(--danger-bg)] px-5 py-3 text-start">
+          <span className="text-2xl">⚠️</span>
+          <span className="flex-1 text-lg font-extrabold text-[var(--danger)]">
+            {(vp.data.deadlines || []).filter((d) => !d.done && d.date < vp.today).length > 0
+              ? `كاين ${(vp.data.deadlines || []).filter((d) => !d.done && d.date < vp.today).length} أجل فات وما تعلمش «تدار»!`
+              : `كاين ${(vp.data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(vp.today, 7)).length} أجل في السيمانة الجاية`}
+          </span>
+          <Icon d={I.chevL} size={22} />
+        </button>
+      )}
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
         <div className="dalil-navy-card rounded-3xl px-2 py-4">
@@ -1857,6 +1966,27 @@ function PlanningView({ vp }: { vp: VP }) {
       <p className="mt-2 text-base text-[var(--dim)]">
         «جلسات الشهر PDF» كيصايب ورقة بجلسات الشهر المعروض: افتحها واطبعها ولا حفظها PDF، وواتساب كيصيفط نفس الجلسات كنص.
       </p>
+      <button type="button"
+        className="mt-3 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-lg font-bold text-[var(--on-accent)]"
+        onClick={async () => {
+          const tomorrow = addDaysKey(vp.today, 1);
+          const list = activeSessions(vp.data).filter((x) => x.date === tomorrow);
+          const rows = list.map((x) => {
+            const c = vp.data.cases.find((y) => y.id === x.caseId);
+            const cl = c ? vp.data.clients.find((y) => y.id === c.clientId)?.name ?? "" : "";
+            return `<tr><td>${escHtml(x.time || "—")}</td><td>${escHtml(cl)}</td><td>${escHtml(c?.subject ?? "")}</td><td>${escHtml(c?.court ?? "")}</td><td>${escHtml(x.courtroom || "—")}</td><td dir="ltr">${escHtml(c ? fullCaseNumber(c) : "")}</td></tr>`;
+          }).join("");
+          const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>جلسات غدا</title>`
+            + `<style>@page{size:A4;margin:12mm}body{font-family:sans-serif;color:#1b3a5c}h1{text-align:center}`
+            + `table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:8px;text-align:right}th{background:#1b3a5c;color:#fff}</style></head>`
+            + `<body><h1>جلسات غدا — ${escHtml(fmtDay.format(parseKey(tomorrow)))}</h1>`
+            + (list.length ? `<table><thead><tr><th>الساعة</th><th>الموكّل</th><th>القضية</th><th>المحكمة</th><th>القاعة</th><th>رقم الملف</th></tr></thead><tbody>${rows}</tbody></table>`
+              : `<p style="text-align:center">ما كاينة حتى جلسة غدا.</p>`)
+            + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
+          try { await shareOrDownloadHtml(`جلسات-غدا-${tomorrow}.html`, html); } catch { /* */ }
+        }}>
+        <Icon d={I.printer} size={22} /> ورقة «جلسات غدا» للطباعة
+      </button>
 
       <div className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
         <div className="flex items-center justify-between px-1 pb-2">
@@ -2143,8 +2273,8 @@ function CasesView({ vp }: { vp: VP }) {
         {(
           [
             ["all", "الكل"],
-            ["open", "جارية"],
-            ["judged", "محكومة"],
+            ["open", "جاري"],
+            ["judged", "محفوظ/محكوم"],
             ["closed", "مسدودة"],
           ] as const
         ).map(([key, label]) => (
@@ -2696,6 +2826,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
       </div>
 
       <CaseUpdatesAndShare vp={vp} caseRow={caseRow} client={client} />
+      <CaseExtras vp={vp} caseRow={caseRow} client={client} />
 
       <SectionTitle
         action={
@@ -2723,6 +2854,14 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
               </div>
               {s.courtroom && <p className="mt-1 text-base text-[var(--dim)]">القاعة: {s.courtroom}</p>}
               {s.result && <p className="mt-1 text-lg text-[var(--text)]">{s.result}</p>}
+              {s.postponeReason && <p className="mt-1 text-base font-semibold text-[var(--brass)]">تأجلت: {s.postponeReason}</p>}
+              {client?.phone && !s.done && (
+                <a className="mt-2 inline-flex min-h-11 items-center rounded-xl bg-[#1faa55] px-4 text-base font-bold text-white"
+                  target="_blank" rel="noreferrer"
+                  href={`${waLink(client.phone)}?text=${encodeURIComponent(`السلام، كنفكركم بالجلسة ديالكم نهار ${fmtDay.format(parseKey(s.date))}${s.time ? ` مع ${s.time}` : ""}${caseRow.court ? ` في ${caseRow.court}` : ""}${s.courtroom ? `، القاعة ${s.courtroom}` : ""}.`)}`}>
+                  ميساج واتساب للموكّل (بلا تفاصيل القضية)
+                </a>
+              )}
               {vp.arrange && (
                 <div className="mt-2 flex gap-2">
                   <button
@@ -4546,7 +4685,17 @@ function ArchiveView({ vp }: { vp: VP }) {
   const [clientFilter, setClientFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [yearFilter, setYearFilter] = useState("");
+  const [caseTypeFilter, setCaseTypeFilter] = useState("");
   const isOwner = !!vp.data.office?.isOwner;
+  /* «أرشيف مستف بنوع القضية» (2.3): الجنحي بوحدو، الأسرة بوحدها…
+     نوع قضية الوثيقة كيجي من الملف المرتبطة بيه؛ الوثيقة بلا ملف
+     (caseId خاوي ولا الملف تحذف) ما عندها حتى نوع، كتبان في «الكل»
+     وفي قسم «بلا ملف» فقط، وما كتضيعش. */
+  const caseTypeOf = (f: ClientFile): string | null => {
+    const caseRow = f.caseId ? caseById.get(f.caseId) : undefined;
+    if (!caseRow) return null;
+    return CASE_TYPES.includes(caseRow.caseType) ? caseRow.caseType : "أخرى";
+  };
   const years = [...new Set(vp.data.files.map((f) => f.archiveYear))].sort((a, b) => b - a);
   const categories = [...new Set([...FILE_CATEGORIES, ...vp.data.files.map((f) => f.category)])];
   const clientsWithFiles = vp.data.clients.filter((c) =>
@@ -4554,6 +4703,7 @@ function ArchiveView({ vp }: { vp: VP }) {
   );
   const tokens = normalizeArchiveSearch(q).split(/\s+/).filter(Boolean);
   const results = vp.data.files
+    .filter((f) => !caseTypeFilter || caseTypeOf(f) === caseTypeFilter)
     .filter((f) => !clientFilter || f.clientId === Number(clientFilter))
     .filter((f) => !categoryFilter || f.category === categoryFilter)
     .filter((f) => !yearFilter || f.archiveYear === Number(yearFilter))
@@ -4572,13 +4722,165 @@ function ArchiveView({ vp }: { vp: VP }) {
       return tokens.every((t) => hay.includes(t));
     })
     .sort((a, b) => b.archiveYear - a.archiveYear || b.createdAt - a.createdAt || b.id - a.id);
-  const grouped = clientsWithFiles
-    .map((client) => ({
-      client,
-      files: results.filter((f) => f.clientId === client.id),
-      total: vp.data.files.filter((f) => f.clientId === client.id).length,
-    }))
-    .filter((g) => g.files.length > 0);
+  const groupByClient = (subset: ClientFile[]) =>
+    clientsWithFiles
+      .map((client) => ({
+        client,
+        files: subset.filter((f) => f.clientId === client.id),
+        total: vp.data.files.filter((f) => f.clientId === client.id).length,
+      }))
+      .filter((g) => g.files.length > 0);
+  const grouped = groupByClient(results);
+  /* ملي مختار «الكل» وبلا بحث/تصفية أخرى: الأرشيف مستف تحت عناوين
+     نوع القضية بترتيب CASE_TYPES، و«بلا ملف» في الآخر. ملي كاين بحث
+     بالاسم ولا تصفية (بما فيها قسم نوع القضية)، لائحة وحدة عادية،
+     والقسم المختار كيبقى خدام مع البحث: كتمشي للجنحي نيشان وكتكتب
+     السمية، وكيطلع ليك غير من الجنحي. */
+  const isFiltering = !!(q || clientFilter || categoryFilter || yearFilter || caseTypeFilter);
+  const typeSections = isFiltering
+    ? []
+    : [...CASE_TYPES, "بلا ملف"]
+        .map((label) => {
+          const files = results.filter((f) =>
+            label === "بلا ملف" ? caseTypeOf(f) === null : caseTypeOf(f) === label,
+          );
+          return { label, files, groups: groupByClient(files) };
+        })
+        .filter((sec) => sec.files.length > 0);
+  const caseTypeCounts: Record<string, number> = { "": vp.data.files.length };
+  for (const t of CASE_TYPES) {
+    caseTypeCounts[t] = vp.data.files.filter((f) => caseTypeOf(f) === t).length;
+  }
+
+  const renderClientGroup = ({ client, files, total }: ReturnType<typeof groupByClient>[number]) => (
+          <section key={client.id} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => vp.openClient(client.id)}
+                aria-label={`أرشيف ${client.name} وبياناته`}
+                className="min-w-0 text-start"
+              >
+                <span className="block truncate text-xl font-bold text-[var(--text)]">{client.name}</span>
+                <span className="block text-base text-[var(--dim)]">
+                  {files.length} من {total} وثيقة في أرشيفو
+                </span>
+              </button>
+              <Badge tone="brass">{total}</Badge>
+            </div>
+            <div className="mt-3 flex flex-col gap-3">
+              {files.map((file) => {
+                const caseRow = file.caseId ? caseById.get(file.caseId) : undefined;
+                return (
+                  <article key={file.id} className="flex gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-3">
+                    <button
+                      type="button"
+                      onClick={() => vp.openFile(file, files)}
+                      aria-label={`افتح وثيقة الأرشيف: ${file.title}`}
+                      className="h-24 w-20 shrink-0 overflow-hidden rounded-xl bg-white"
+                    >
+                      {isImageFile(file) ? (
+                        <img src={file.url} alt={file.title} className="h-full w-full object-cover" loading="lazy" />
+                      ) : (
+                        <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--danger-bg)] text-[var(--danger)]">
+                          <Icon d={I.file} size={30} />
+                          <span className="text-sm font-bold">PDF</span>
+                        </span>
+                      )}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => vp.openFile(file, files)}
+                        className="block w-full text-start"
+                      >
+                        <span className="block truncate text-lg font-bold text-[var(--text)]">{file.title}</span>
+                        <span className="mt-1 flex flex-wrap gap-1">
+                          <Badge tone="brass">{file.category}</Badge>
+                          {caseRow && <Badge tone="brass">{caseTypeOf(file)}</Badge>}
+                          <Badge tone="dim">{file.archiveYear}</Badge>
+                          {caseRow && <Badge tone="dim">{fullCaseNumber(caseRow) || caseRow.subject}</Badge>}
+                        </span>
+                        <span className="mt-1 block text-base text-[var(--dim)]">
+                          {[
+                            caseRow ? `الملف: ${caseRow.subject}` : "وثيقة عامة ديال الموكّل",
+                            `تزادت: ${fmtFileDate.format(new Date(file.createdAt))}`,
+                            file.uploadedByName ? `زادها: ${file.uploadedByName}` : "",
+                          ].filter(Boolean).join(" · ")}
+                        </span>
+                        {file.notes && (
+                          <span className="mt-1 block text-base text-[var(--text)]">{file.notes}</span>
+                        )}
+                      </button>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" className={ghostBtn} onClick={() => vp.openFile(file, files)}>
+                          افتح
+                        </button>
+                        <a href={file.url} download={file.fileName || file.title} className={ghostBtn} aria-label={`نزل وثيقة الأرشيف: ${file.title}`}>
+                          <Icon d={I.download} size={18} /> نزل
+                        </a>
+                        {isImageFile(file) ? (
+                          <CombinedPrintButton
+                            title={`أرشيف ${client.name} - ${file.title}`}
+                            subtitle={`${file.category} · ${file.archiveYear}`}
+                            files={[file]}
+                            label="طبع"
+                          />
+                        ) : (
+                          <button type="button" className={ghostBtn} onClick={() => printPdf(file)}>
+                            <Icon d={I.printer} size={18} /> افتح للطبع
+                          </button>
+                        )}
+                        {vp.arrange && (
+                          <button
+                            type="button"
+                            className={ghostBtn}
+                            onClick={() => vp.setSheet({ kind: "fileEdit", file })}
+                          >
+                            <Icon d={I.edit} size={18} /> عدل التصنيف
+                          </button>
+                        )}
+                        {vp.arrange && isOwner && (
+                          <button
+                            type="button"
+                            className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+                            onClick={() =>
+                              vp.confirmDelete(`تحيد وثيقة الأرشيف «${file.title}» ديال ${client.name}؟`, () =>
+                                api.deleteClientFile({ token: vp.token, id: file.id }),
+                              )
+                            }
+                          >
+                            <Icon d={I.trash} size={18} /> حيد
+                          </button>
+                        )}
+                      </div>
+                      {vp.arrange && !isOwner && (
+                        <p className="mt-1 text-sm text-[var(--dim)]">حذف وثائق الأرشيف غير لمول المكتب.</p>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <CombinedPrintButton
+                title={`أرشيف ${client.name}`}
+                subtitle={`${files.length} وثيقة`}
+                files={files}
+                label="أوراق الأرشيف للطبع"
+              />
+              {vp.arrange && (
+                <button
+                  type="button"
+                  className={ghostBtn}
+                  onClick={() => vp.setSheet({ kind: "upload", clientId: client.id })}
+                >
+                  <Icon d={I.camera} size={20} /> زيد وثيقة لأرشيفو
+                </button>
+              )}
+            </div>
+          </section>
+  );
 
   const printPdf = (file: ClientFile) => {
     const w = window.open(file.url, "_blank", "noopener,noreferrer");
@@ -4594,7 +4896,7 @@ function ArchiveView({ vp }: { vp: VP }) {
         )}
       </div>
       <ViewModeNotice vp={vp} />
-      <FirstTimeIntro id="archive">وثائق كل موكّل محفوظة ومصنفة بالنوع والسنة والملف. الموكّل رجع بعد سنين؟ قلب بالاسم ولا رقم الملف ولا النوع ولا السنة ولا كلمة في العنوان، وغادي تلقاها في ثواني.</FirstTimeIntro>
+      <FirstTimeIntro id="archive">وثائق كل موكّل محفوظة ومستفة بنوع القضية: الجنحي بوحدو، الأسرة بوحدها، التجاري بوحدو… اختار القسم من الفوق وقلب بالاسم داخلو، ولا قلب بالاسم ولا رقم الملف ولا السنة وغادي تلقاها في ثواني.</FirstTimeIntro>
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
         <div className="dalil-navy-card rounded-3xl px-2 py-4">
@@ -4626,6 +4928,36 @@ function ArchiveView({ vp }: { vp: VP }) {
         />
       </div>
 
+      <div className="mt-4" role="group" aria-label="أقسام الأرشيف بنوع القضية">
+        <p className="mb-2 text-base font-bold text-[var(--text)]">نوع القضية</p>
+        <div className="flex flex-wrap gap-2">
+          {["", ...CASE_TYPES].map((t) => {
+            const active = caseTypeFilter === t;
+            return (
+              <button
+                key={t || "all"}
+                type="button"
+                aria-pressed={active}
+                aria-label={t ? `أرشيف ${t} بوحدو` : "الأرشيف كامل، كل أنواع القضايا"}
+                onClick={() => setCaseTypeFilter(t)}
+                className={`min-h-11 rounded-full px-4 text-base font-bold ${
+                  active
+                    ? "bg-[var(--brass)] text-white"
+                    : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                }`}
+              >
+                {t || "الكل"} ({caseTypeCounts[t] ?? 0})
+              </button>
+            );
+          })}
+        </div>
+        {caseTypeFilter && (
+          <p className="mt-2 text-base text-[var(--dim)]">
+            راك في قسم «{caseTypeFilter}» بوحدو: قلب بالاسم هنا وغادي يطلع ليك غير من {caseTypeFilter}.
+          </p>
+        )}
+      </div>
+
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="الموكّل">
           <select aria-label="تصفية الأرشيف بالموكّل" className={inputCls} value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
@@ -4654,9 +4986,11 @@ function ArchiveView({ vp }: { vp: VP }) {
       </div>
 
       <SectionTitle>
-        {q || clientFilter || categoryFilter || yearFilter
-          ? `نتائج البحث (${results.length})`
-          : `الأرشيف كامل (${results.length})`}
+        {caseTypeFilter
+          ? `أرشيف ${caseTypeFilter} (${results.length})`
+          : isFiltering
+            ? `نتائج البحث (${results.length})`
+            : `الأرشيف كامل مستف بنوع القضية (${results.length})`}
       </SectionTitle>
 
       {vp.data.files.length === 0 ? (
@@ -4668,138 +5002,20 @@ function ArchiveView({ vp }: { vp: VP }) {
         <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
           ما لقينا حتى وثيقة بهاد البحث. جرب غير الاسم، ولا غير السنة، ولا نقص كلمة.
         </p>
-      ) : (
-        <div className="flex flex-col gap-5">
-          {grouped.map(({ client, files, total }) => (
-            <section key={client.id} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-              <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => vp.openClient(client.id)}
-                  aria-label={`أرشيف ${client.name} وبياناته`}
-                  className="min-w-0 text-start"
-                >
-                  <span className="block truncate text-xl font-bold text-[var(--text)]">{client.name}</span>
-                  <span className="block text-base text-[var(--dim)]">
-                    {files.length} من {total} وثيقة في أرشيفو
-                  </span>
-                </button>
-                <Badge tone="brass">{total}</Badge>
+      ) :         typeSections.length > 0 ? (
+          <div className="flex flex-col gap-8">
+            {typeSections.map((sec) => (
+              <div key={sec.label}>
+                <h2 className="text-2xl font-bold text-[var(--text)]">
+                  {sec.label === "بلا ملف" ? "بلا ملف" : `أرشيف ${sec.label}`} ({sec.files.length})
+                </h2>
+                <div className="mt-3 flex flex-col gap-5">{sec.groups.map(renderClientGroup)}</div>
               </div>
-              <div className="mt-3 flex flex-col gap-3">
-                {files.map((file) => {
-                  const caseRow = file.caseId ? caseById.get(file.caseId) : undefined;
-                  return (
-                    <article key={file.id} className="flex gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-3">
-                      <button
-                        type="button"
-                        onClick={() => vp.openFile(file, files)}
-                        aria-label={`افتح وثيقة الأرشيف: ${file.title}`}
-                        className="h-24 w-20 shrink-0 overflow-hidden rounded-xl bg-white"
-                      >
-                        {isImageFile(file) ? (
-                          <img src={file.url} alt={file.title} className="h-full w-full object-cover" loading="lazy" />
-                        ) : (
-                          <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[var(--danger-bg)] text-[var(--danger)]">
-                            <Icon d={I.file} size={30} />
-                            <span className="text-sm font-bold">PDF</span>
-                          </span>
-                        )}
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => vp.openFile(file, files)}
-                          className="block w-full text-start"
-                        >
-                          <span className="block truncate text-lg font-bold text-[var(--text)]">{file.title}</span>
-                          <span className="mt-1 flex flex-wrap gap-1">
-                            <Badge tone="brass">{file.category}</Badge>
-                            <Badge tone="dim">{file.archiveYear}</Badge>
-                            {caseRow && <Badge tone="dim">{fullCaseNumber(caseRow) || caseRow.subject}</Badge>}
-                          </span>
-                          <span className="mt-1 block text-base text-[var(--dim)]">
-                            {[
-                              caseRow ? `الملف: ${caseRow.subject}` : "وثيقة عامة ديال الموكّل",
-                              `تزادت: ${fmtFileDate.format(new Date(file.createdAt))}`,
-                              file.uploadedByName ? `زادها: ${file.uploadedByName}` : "",
-                            ].filter(Boolean).join(" · ")}
-                          </span>
-                          {file.notes && (
-                            <span className="mt-1 block text-base text-[var(--text)]">{file.notes}</span>
-                          )}
-                        </button>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          <button type="button" className={ghostBtn} onClick={() => vp.openFile(file, files)}>
-                            افتح
-                          </button>
-                          <a href={file.url} download={file.fileName || file.title} className={ghostBtn} aria-label={`نزل وثيقة الأرشيف: ${file.title}`}>
-                            <Icon d={I.download} size={18} /> نزل
-                          </a>
-                          {isImageFile(file) ? (
-                            <CombinedPrintButton
-                              title={`أرشيف ${client.name} - ${file.title}`}
-                              subtitle={`${file.category} · ${file.archiveYear}`}
-                              files={[file]}
-                              label="طبع"
-                            />
-                          ) : (
-                            <button type="button" className={ghostBtn} onClick={() => printPdf(file)}>
-                              <Icon d={I.printer} size={18} /> افتح للطبع
-                            </button>
-                          )}
-                          {vp.arrange && (
-                            <button
-                              type="button"
-                              className={ghostBtn}
-                              onClick={() => vp.setSheet({ kind: "fileEdit", file })}
-                            >
-                              <Icon d={I.edit} size={18} /> عدل التصنيف
-                            </button>
-                          )}
-                          {vp.arrange && isOwner && (
-                            <button
-                              type="button"
-                              className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
-                              onClick={() =>
-                                vp.confirmDelete(`تحيد وثيقة الأرشيف «${file.title}» ديال ${client.name}؟`, () =>
-                                  api.deleteClientFile({ token: vp.token, id: file.id }),
-                                )
-                              }
-                            >
-                              <Icon d={I.trash} size={18} /> حيد
-                            </button>
-                          )}
-                        </div>
-                        {vp.arrange && !isOwner && (
-                          <p className="mt-1 text-sm text-[var(--dim)]">حذف وثائق الأرشيف غير لمول المكتب.</p>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <CombinedPrintButton
-                  title={`أرشيف ${client.name}`}
-                  subtitle={`${files.length} وثيقة`}
-                  files={files}
-                  label="أوراق الأرشيف للطبع"
-                />
-                {vp.arrange && (
-                  <button
-                    type="button"
-                    className={ghostBtn}
-                    onClick={() => vp.setSheet({ kind: "upload", clientId: client.id })}
-                  >
-                    <Icon d={I.camera} size={20} /> زيد وثيقة لأرشيفو
-                  </button>
-                )}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-5">{grouped.map(renderClientGroup)}</div>
+        )}
     </div>
   );
 }
@@ -5139,6 +5355,7 @@ function TeamPage({
   const [teamRole, setTeamRole] = useState<"clerk" | "assistant" | "trainee">("clerk");
   const [inviteRole, setInviteRole] = useState<"clerk" | "assistant" | "trainee">("clerk");
   const [inviteCode, setInviteCode] = useState("");
+  const [totp, setTotp] = useState("");
   const [joinCode, setJoinCode] = useState("");
 
   const act = useMutation({
@@ -5293,7 +5510,7 @@ function TeamPage({
                   e.preventDefault();
                   if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
                   if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
-                  if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
+                  if (password.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(password) || !/\d/.test(password)) return setErr("كلمة السر خاصها تكون قوية: 8 على الأقل، فيهم حرف ورقم");
                   setErr(""); setDone("");
                   createMember.mutate();
                 }}
@@ -5504,7 +5721,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "لإضافة وثيقة، اضغط «زد وثيقة»، ثم اختر الموكّل والملف المرتبط إن وجد، وحدد نوع الوثيقة وعنوانها وسنة الأرشيف، وهي سنة الوثيقة نفسها ولو كانت قديمة.",
       "صوّر الوثيقة بالكاميرا أو اختر صورة أو ملف PDF من الهاتف. تُصغَّر الصور الكبيرة تلقائيًا قبل الرفع، أما ملف PDF الكبير جدًا فيجب تقسيمه أو تصغيره قبل رفعه.",
       "للبحث، اكتب اسم الموكّل أو رقم الملف أو نوع الوثيقة أو السنة أو كلمة من العنوان أو الملاحظة؛ تظهر النتائج فورًا أثناء الكتابة.",
-      "يمكن أيضًا تصفية الأرشيف بالموكّل أو بنوع الوثيقة أو بسنة الأرشيف.",
+      "الأرشيف مستف بنوع القضية: الجنحي وحده، الأسرة وحدها، التجاري وحده… اختر القسم من الأعلى ثم ابحث بالاسم داخله، فيظهر لك من ذلك القسم فقط. ويمكن أيضًا تصفية الأرشيف بالموكّل أو بنوع الوثيقة أو بسنة الأرشيف، والوثائق غير المرتبطة بملف تظهر في «الكل» وفي قسم «بلا ملف».",
       "إذا عاد الموكّل بعد سنوات وسأل عن وثائقه، ابحث باسمه أو بسنة الوثيقة وستجدها مصنفة عنده دون تقليب الأرشيف الورقي.",
       "افتح الوثيقة لعرضها مكبرة، أو نزّلها، أو اطبعها. ويمكن طباعة أوراق أرشيف الموكّل المعروضة دفعة واحدة.",
       "يمكن تعديل تصنيف الوثيقة وسنتها وملاحظتها ونقلها إلى موكّل أو ملف آخر من زر «عدّل التصنيف».",
@@ -5723,7 +5940,7 @@ function SetupScreen({
           e.preventDefault();
           if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
           if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
-          if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
+          if (password.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(password) || !/\d/.test(password)) return setErr("كلمة السر خاصها تكون قوية: 8 على الأقل، فيهم حرف ورقم");
           setErr("");
           save.mutate();
         }}
@@ -5796,7 +6013,7 @@ function LoginScreen({
   const [showTerms, setShowTerms] = useState(false);
 
   const login = useMutation({
-    mutationFn: () => api.login({ username, password }),
+    mutationFn: () => api.login({ username, password, totp }),
     onSuccess: (r) => onToken(r.token),
     onError: (e) => setErr(e.message),
   });
@@ -5861,6 +6078,11 @@ function LoginScreen({
           <Field label="كلمة السر">
             <input {...FIELDS.login.password} type="password" aria-label="كلمة السر" autoComplete="current-password" dir="ltr" className={`${authInputCls} text-left`} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••" />
           </Field>
+          <Field label="كود التيليفون (إلا مفعل الكود الثاني)">
+            <input type="text" aria-label="كود التيليفون" autoComplete="one-time-code" dir="ltr" inputMode="numeric" maxLength={6}
+              className={`${authInputCls} text-center tracking-[0.5em]`} value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/\D/g, ""))} placeholder="000000" />
+          </Field>
           <FormError msg={err} />
           <button type="submit" className={primaryBtn} disabled={login.isPending}>
             <Icon d={I.lock} /> دخول
@@ -5880,7 +6102,7 @@ function LoginScreen({
             e.preventDefault();
             if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
             if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
-            if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
+            if (password.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(password) || !/\d/.test(password)) return setErr("كلمة السر خاصها تكون قوية: 8 على الأقل، فيهم حرف ورقم");
             if (!agreedTerms) return setErr("خاصك تقرا وتوافق على شروط الاستعمال وحماية البيانات قبل ما تصيفط الطلب");
             setErr("");
             register.mutate();
@@ -6103,7 +6325,7 @@ function AdminPanel({
               e.preventDefault();
               if (!name.trim()) return setErr("خاص الاسم والاسم العائلي");
               if (username.trim().length < 3) return setErr("اسم الدخول خاصو يكون 3 ديال الحروف ولا الأرقام على الأقل");
-              if (password.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
+              if (password.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(password) || !/\d/.test(password)) return setErr("كلمة السر خاصها تكون قوية: 8 على الأقل، فيهم حرف ورقم");
               setErr(""); setDone("");
               create.mutate();
             }}
@@ -6387,7 +6609,7 @@ function ChangePasswordCard({ token }: { token: string }) {
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           if (!currentPassword) return setErr("دخل كلمة السر الحالية");
-          if (newPassword.length < 4) return setErr("كلمة السر الجديدة خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
+          if (newPassword.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(newPassword) || !/\d/.test(newPassword)) return setErr("كلمة السر الجديدة خاصها تكون قوية: 8 على الأقل، فيهم حرف ورقم");
           setErr(""); setDone("");
           save.mutate();
         }}
@@ -6427,6 +6649,13 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
   const [newPin, setNewPin] = useState("");
   const [unlockedPin, setUnlockedPin] = useState("");
   const [entries, setEntries] = useState<FeeEntryT[] | null>(null);
+  const [feesData, setFeesData] = useState<FeesData | null>(null);
+  const [expCaseId, setExpCaseId] = useState("");
+  const [expKind, setExpKind] = useState("الرسوم");
+  const [expAmount, setExpAmount] = useState("");
+  const [fundCaseId, setFundCaseId] = useState("");
+  const [fundDir, setFundDir] = useState<"in" | "out">("in");
+  const [fundAmount, setFundAmount] = useState("");
   const [enabled, setEnabled] = useState(data.feesEnabled);
   const [err, setErr] = useState("");
   const [caseId, setCaseId] = useState("");
@@ -6437,10 +6666,10 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
   const [payMethod, setPayMethod] = useState<"cash" | "bank">("cash");
   const [payNote, setPayNote] = useState("");
   const unlocked = entries !== null && unlockedPin !== "";
-  const lock = () => { setEntries(null); setUnlockedPin(""); setPin(""); };
-  const run = async (fn: () => Promise<{ entries: FeeEntryT[] }>) => {
+  const lock = () => { setEntries(null); setFeesData(null); setUnlockedPin(""); setPin(""); };
+  const run = async (fn: () => Promise<FeesData & { entries: FeeEntryT[] }>) => {
     setErr("");
-    try { const r = await fn(); setEntries(r.entries); }
+    try { const r = await fn(); setEntries(r.entries); setFeesData(r); }
     catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
   };
   const totalRemaining = (entries ?? []).reduce(
@@ -6476,7 +6705,7 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
             await api.feesSetup({ token, pin: newPin });
             setEnabled(true); setUnlockedPin(newPin); setNewPin("");
             const r = await api.feesUnlock({ token, pin: newPin });
-            setEntries(r.entries); invalidate();
+            setEntries(r.entries); setFeesData(r); invalidate();
           } catch (ex) { setErr(ex instanceof Error ? ex.message : "وقع مشكل"); }
         }}>
           <Field label="اختار رمز الأتعاب (4 حتى 8 أرقام) باش تفعلها">
@@ -6490,7 +6719,7 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
           e.preventDefault(); setErr("");
           try {
             const r = await api.feesUnlock({ token, pin });
-            setEnabled(r.enabled); setEntries(r.entries); setUnlockedPin(pin); setPin("");
+            setEnabled(r.enabled); setEntries(r.entries); setFeesData(r); setUnlockedPin(pin); setPin("");
           } catch (ex) { setErr(ex instanceof Error ? ex.message : "وقع مشكل"); }
         }}>
           <Field label="رمز الأتعاب">{pinInput(pin, setPin, "رمز الأتعاب")}</Field>
@@ -6625,6 +6854,119 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
               </form>
             </>
           )}
+          {feesData && enabled && (
+            <>
+              <div className="rounded-2xl bg-[var(--surface-alt)] p-4">
+                <p className="text-lg font-bold text-[var(--text)]">تقرير الشهر</p>
+                {(() => {
+                  const month = toKey(new Date()).slice(0, 7);
+                  const paid = (entries ?? []).flatMap((e) => e.payments).filter((x) => x.date.startsWith(month))
+                    .reduce((a, x) => a + x.amount, 0);
+                  const exp = feesData.expenses.filter((x) => x.date.startsWith(month))
+                    .reduce((a, x) => a + x.amount, 0);
+                  const fundIn = feesData.clientFunds.filter((x) => x.date.startsWith(month) && x.direction === "in")
+                    .reduce((a, x) => a + x.amount, 0);
+                  const fundOut = feesData.clientFunds.filter((x) => x.date.startsWith(month) && x.direction === "out")
+                    .reduce((a, x) => a + x.amount, 0);
+                  return (
+                    <p className="mt-1 text-base leading-relaxed text-[var(--dim)]">
+                      أتعاب تقبضات: <b className="text-[var(--text)]">{fmtMoney(paid)}</b> ·
+                      مصاريف الملفات: <b className="text-[var(--text)]">{fmtMoney(exp)}</b><br />
+                      فلوس الموكّلين (بوحدها، ما تتخلطش): دخلات {fmtMoney(fundIn)} · خرجات {fmtMoney(fundOut)} ·
+                      الباقي عندك {fmtMoney(feesData.clientFunds.reduce((a, x) => a + (x.direction === "in" ? x.amount : -x.amount), 0))}
+                    </p>
+                  );
+                })()}
+              </div>
+
+              <form className="flex flex-col gap-3 rounded-2xl bg-[var(--surface-alt)] p-4"
+                onSubmit={(e) => { e.preventDefault(); run(async () => {
+                  const r = await api.feesAddExpense({ token, pin: unlockedPin, caseId: Number(expCaseId),
+                    date: toKey(new Date()), kind: expKind, amount: Number(expAmount.replace(",", ".")), note: "" });
+                  setExpAmount(""); return r;
+                }); }}>
+                <p className="text-base font-bold text-[var(--text)]">مصروف ملف جديد (رسوم / مفوض / خبير)</p>
+                <Field label="الملف">
+                  <select aria-label="ملف المصروف" className={inputCls} value={expCaseId} onChange={(e) => setExpCaseId(e.target.value)}>
+                    <option value="">اختار الملف…</option>
+                    {data.cases.map((c) => <option key={c.id} value={c.id}>{caseLabel(c.id)}</option>)}
+                  </select>
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="النوع">
+                    <select aria-label="نوع المصروف" className={inputCls} value={expKind} onChange={(e) => setExpKind(e.target.value)}>
+                      {["الرسوم", "المفوض القضائي", "الخبير", "أخرى"].map((k) => <option key={k} value={k}>{k}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="المبلغ (درهم)">
+                    <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" aria-label="مبلغ المصروف"
+                      className={`${inputCls} text-left`} value={expAmount} onChange={(e) => setExpAmount(e.target.value)} />
+                  </Field>
+                </div>
+                <button type="submit" className={primaryBtn}>سجل المصروف</button>
+                {feesData.expenses.slice(-5).reverse().map((x) => (
+                  <p key={x.id} className="flex items-center justify-between text-base text-[var(--dim)]">
+                    <span>{x.kind} · {caseLabel(x.caseId)} · {x.date}</span>
+                    <span className="flex items-center gap-2"><b className="text-[var(--text)]">{fmtMoney(x.amount)}</b>
+                      <button type="button" aria-label="حيد المصروف" className="min-h-9 rounded-lg bg-[var(--danger-bg)] px-2 font-bold text-[var(--danger)]"
+                        onClick={() => run(() => api.feesDeleteExpense({ token, pin: unlockedPin, id: x.id }))}>حيد</button></span>
+                  </p>
+                ))}
+              </form>
+
+              <form className="flex flex-col gap-3 rounded-2xl bg-[var(--surface-alt)] p-4"
+                onSubmit={(e) => { e.preventDefault(); run(async () => {
+                  const r = await api.feesAddClientFund({ token, pin: unlockedPin, caseId: Number(fundCaseId),
+                    date: toKey(new Date()), direction: fundDir, amount: Number(fundAmount.replace(",", ".")), note: "" });
+                  setFundAmount(""); return r;
+                }); }}>
+                <p className="text-base font-bold text-[var(--text)]">فلوس الموكّل (بوحدها، ما تتخلطش مع الأتعاب)</p>
+                <Field label="الملف">
+                  <select aria-label="ملف فلوس الموكّل" className={inputCls} value={fundCaseId} onChange={(e) => setFundCaseId(e.target.value)}>
+                    <option value="">اختار الملف…</option>
+                    {data.cases.map((c) => <option key={c.id} value={c.id}>{caseLabel(c.id)}</option>)}
+                  </select>
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="الاتجاه">
+                    <select aria-label="اتجاه فلوس الموكّل" className={inputCls} value={fundDir} onChange={(e) => setFundDir(e.target.value as "in" | "out")}>
+                      <option value="in">خديناها من الموكّل</option>
+                      <option value="out">صرفناها/رجعناها</option>
+                    </select>
+                  </Field>
+                  <Field label="المبلغ (درهم)">
+                    <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" aria-label="مبلغ فلوس الموكّل"
+                      className={`${inputCls} text-left`} value={fundAmount} onChange={(e) => setFundAmount(e.target.value)} />
+                  </Field>
+                </div>
+                <button type="submit" className={primaryBtn}>سجل فلوس الموكّل</button>
+                {feesData.clientFunds.slice(-5).reverse().map((x) => (
+                  <p key={x.id} className="flex items-center justify-between text-base text-[var(--dim)]">
+                    <span>{x.direction === "in" ? "دخلات" : "خرجات"} · {caseLabel(x.caseId)} · {x.date}</span>
+                    <span className="flex items-center gap-2"><b className="text-[var(--text)]">{fmtMoney(x.amount)}</b>
+                      <button type="button" aria-label="حيد فلوس الموكّل" className="min-h-9 rounded-lg bg-[var(--danger-bg)] px-2 font-bold text-[var(--danger)]"
+                        onClick={() => run(() => api.feesDeleteClientFund({ token, pin: unlockedPin, id: x.id }))}>حيد</button></span>
+                  </p>
+                ))}
+              </form>
+
+              <button type="button" className={ghostBtn}
+                onClick={async () => {
+                  const rows = (entries ?? []).flatMap((e) => e.payments.map((pay) =>
+                    `<tr><td>${escHtml(pay.date)}</td><td>${escHtml(caseLabel(e.caseId))}</td><td>${escHtml(fmtMoney(pay.amount))}</td><td>${pay.method === "cash" ? "كاش" : "بنك"}</td></tr>`)).join("");
+                  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>توصيلات الأتعاب</title>`
+                    + `<style>@page{size:A4;margin:12mm}body{font-family:sans-serif;color:#1b3a5c}h1{text-align:center}`
+                    + `table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:8px;text-align:right}th{background:#1b3a5c;color:#fff}</style></head>`
+                    + `<body><h1>توصيلات الأتعاب — ${escHtml(data.office?.ownerName ?? "")}</h1>`
+                    + `<table><thead><tr><th>التاريخ</th><th>الملف</th><th>المبلغ</th><th>الطريقة</th></tr></thead><tbody>${rows}</tbody></table>`
+                    + `<p>المجموع المقبوض: ${escHtml(fmtMoney(totalPaid))} · الباقي: ${escHtml(fmtMoney(totalRemaining))}</p>`
+                    + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
+                  try { await shareOrDownloadHtml("توصيلات-الأتعاب.html", html); } catch { /* */ }
+                }}>
+                <Icon d={I.printer} size={20} /> توصيلات الأتعاب للطباعة
+              </button>
+            </>
+          )}
           <button type="button" className={ghostBtn} onClick={lock}>
             <Icon d={I.lock} size={20} /> سد الأتعاب
           </button>
@@ -6712,6 +7054,494 @@ function RemindersCard({ data }: { data: Data }) {
             </select>
           </label>
         </div>
+      )}
+    </section>
+  );
+}
+
+
+/* ---------- لايحة المحامي 2.3: الآجال / الإجراءات / الأصول / الأمان ---------- */
+const DEADLINE_KINDS = ["استئناف", "تعرض", "نقض", "تقادم", "أخرى"];
+const PROCEDURE_KINDS = ["التبليغ", "المفوض القضائي", "الخبرة", "التنفيذ", "أخرى"];
+
+function DeadlineRow({ vp, d }: { vp: VP; d: Deadline }) {
+  const invalidate = useInvalidate();
+  const c = vp.data.cases.find((x) => x.id === d.caseId);
+  const client = c ? vp.data.clients.find((x) => x.id === c.clientId) : undefined;
+  const overdue = !d.done && d.date < vp.today;
+  const soon = !d.done && d.date >= vp.today && d.date <= addDaysKey(vp.today, 7);
+  const toggle = useMutation({
+    mutationFn: () => api.toggleDeadline({ token: vp.token, id: d.id, done: !d.done }),
+    onSuccess: invalidate,
+  });
+  return (
+    <div className={`rounded-2xl border p-4 ${overdue ? "border-[var(--danger)] bg-[var(--danger-bg)]" : soon ? "border-[var(--brass)] bg-[var(--brass-bg)]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-lg font-bold text-[var(--text)]">
+          ⚠️ أجل {d.kind} · {dayLabel(d.date, vp.today)} {fmtDayShort.format(parseKey(d.date))}
+        </p>
+        {d.done ? <Badge tone="ok">تدار ✓</Badge> : overdue ? <Badge tone="danger">فات الأجل!</Badge> : soon ? <Badge tone="brass">قريب</Badge> : <Badge tone="dim">جاي</Badge>}
+      </div>
+      <button type="button" className="mt-1 block text-start text-base text-[var(--dim)]"
+        onClick={() => c && vp.openCase(c.id)}>
+        {client?.name ?? ""}{c ? ` · ${c.subject}` : ""}{c && fullCaseNumber(c) ? ` · ${fullCaseNumber(c)}` : ""}
+      </button>
+      {d.note && <p className="mt-1 text-base text-[var(--text)]">{d.note}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={toggle.isPending}
+          className={`min-h-11 rounded-xl px-4 text-base font-bold ${d.done ? "bg-[var(--surface-alt)] text-[var(--text)]" : "bg-[var(--ok)] text-white"}`}
+          onClick={() => toggle.mutate()}>
+          {d.done ? "رجع الأجل" : "تدار ✓"}
+        </button>
+        {vp.data.office?.isOwner && vp.arrange && (
+          <button type="button" className="flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+            onClick={() => vp.confirmDelete("تحيد هاد الأجل؟", () => api.deleteDeadline({ token: vp.token, id: d.id }))}>
+            <Icon d={I.trash} size={18} /> حيد
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DeadlineForm({ vp, presetCaseId, onClose }: { vp: VP; presetCaseId?: number; onClose: () => void }) {
+  const invalidate = useInvalidate();
+  const [caseId, setCaseId] = useState(presetCaseId ? String(presetCaseId) : vp.data.cases[0] ? String(vp.data.cases[0].id) : "");
+  const [kind, setKind] = useState("استئناف");
+  const [date, setDate] = useState("");
+  const [note, setNote] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [err, setErr] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.saveDeadline({ token: vp.token, id: null, caseId: Number(caseId), kind, date, note, confirmed }),
+    onSuccess: () => { invalidate(); onClose(); },
+    onError: (e) => setErr(e.message),
+  });
+  return (
+    <form className="flex flex-col gap-4" onSubmit={(e) => {
+      e.preventDefault();
+      if (!caseId) return setErr("اختار الملف");
+      if (!date) return setErr("دخل تاريخ الأجل بنفسك");
+      if (!confirmed) return setErr("خاص المحامي يأكد التاريخ بنفسو");
+      save.mutate();
+    }}>
+      <p className="rounded-2xl bg-[var(--danger-bg)] px-4 py-3 font-bold text-[var(--danger)]">
+        الأجل أخطر حاجة: التطبيق ما كيحسب حتى تاريخ بوحدو. المحامي هو اللي يدخل التاريخ ويأكدو،
+        والتنبيه غادي يتكرر كل نهار حتى يتعلم «تدار».
+      </p>
+      <Field label="الملف *">
+        <select aria-label="ملف الأجل" className={inputCls} value={caseId} onChange={(e) => setCaseId(e.target.value)}>
+          {activeCases(vp.data).map((c) => {
+            const cl = vp.data.clients.find((x) => x.id === c.clientId);
+            return <option key={c.id} value={c.id}>{cl?.name ?? ""} — {c.subject}</option>;
+          })}
+        </select>
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="نوع الأجل">
+          <select aria-label="نوع الأجل" className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>
+            {DEADLINE_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+        </Field>
+        <Field label="تاريخ الأجل *">
+          <input aria-label="تاريخ الأجل" type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      </div>
+      <Field label="ملاحظة">
+        <input aria-label="ملاحظة الأجل" className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: آخر نهار للاستئناف من تاريخ التبليغ" />
+      </Field>
+      <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-lg font-bold text-[var(--text)]">
+        <input type="checkbox" className="h-7 w-7 accent-[var(--danger)]" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+        أنا المحامي، أكدت هاد التاريخ بنفسي
+      </label>
+      <FormError msg={err} />
+      <button type="submit" className={primaryBtn} disabled={save.isPending}>زيد الأجل</button>
+    </form>
+  );
+}
+
+function DeadlinesView({ vp }: { vp: VP }) {
+  const [showForm, setShowForm] = useState(false);
+  const list = [...(vp.data.deadlines || [])].sort((a, b) =>
+    Number(a.done) - Number(b.done) || a.date.localeCompare(b.date));
+  const open = list.filter((d) => !d.done);
+  return (
+    <div>
+      <h1 className="text-3xl font-bold text-[var(--text)]">الآجال ⚠️</h1>
+      <p className="mt-2 text-lg text-[var(--dim)]">
+        الاستئناف، التعرض، النقض، التقادم — المحامي يدخل ويأكد، والتنبيه يتكرر حتى «تدار».
+      </p>
+      <ViewModeNotice vp={vp} />
+      {vp.arrange && (
+        <button type="button" className={`${primaryBtn} mt-4`} onClick={() => setShowForm(!showForm)}>
+          {showForm ? "سد" : "+ زيد أجل"}
+        </button>
+      )}
+      {showForm && (
+        <div className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <DeadlineForm vp={vp} onClose={() => setShowForm(false)} />
+        </div>
+      )}
+      <SectionTitle>آجال باقية ({open.length})</SectionTitle>
+      {open.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
+          ما كاين حتى أجل باقي. ملي يكون عندك أجل، زيدو هنا بتأكيدك.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">{open.map((d) => <DeadlineRow key={d.id} vp={vp} d={d} />)}</div>
+      )}
+      {list.some((d) => d.done) && (
+        <>
+          <SectionTitle>آجال تدارت</SectionTitle>
+          <div className="flex flex-col gap-3">
+            {list.filter((d) => d.done).map((d) => <DeadlineRow key={d.id} vp={vp} d={d} />)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SignaturePad({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [drawing, setDrawing] = useState(false);
+  return (
+    <div>
+      <canvas width={600} height={200} aria-label="بلاصة التوقيع"
+        className="h-36 w-full touch-none rounded-2xl border-2 border-dashed border-[var(--border)] bg-white"
+        ref={(cv) => {
+          if (cv && value && !cv.dataset.loaded) {
+            cv.dataset.loaded = "1";
+            const img = new Image();
+            img.onload = () => cv.getContext("2d")?.drawImage(img, 0, 0, 600, 200);
+            img.src = value;
+          }
+        }}
+        onPointerDown={(e) => {
+          const cv = e.currentTarget; const ctx = cv.getContext("2d"); if (!ctx) return;
+          const r = cv.getBoundingClientRect();
+          ctx.strokeStyle = "#1b3a5c"; ctx.lineWidth = 3; ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo((e.clientX - r.left) * (600 / r.width), (e.clientY - r.top) * (200 / r.height));
+          setDrawing(true); cv.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!drawing) return;
+          const cv = e.currentTarget; const ctx = cv.getContext("2d"); if (!ctx) return;
+          const r = cv.getBoundingClientRect();
+          ctx.lineTo((e.clientX - r.left) * (600 / r.width), (e.clientY - r.top) * (200 / r.height));
+          ctx.stroke();
+        }}
+        onPointerUp={(e) => { setDrawing(false); onChange(e.currentTarget.toDataURL("image/png")); }}
+      />
+      <div className="mt-2 flex items-center justify-between">
+        <span className="text-base text-[var(--dim)]">وقع بصبعك هنا، ولا خليها خاوية وصور التوقيع الورقي</span>
+        {value && (
+          <button type="button" className="min-h-11 rounded-xl bg-[var(--surface-alt)] px-4 font-bold text-[var(--text)]"
+            onClick={() => onChange("")}>مسح التوقيع</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** داخل الملف: الآجال + الإجراءات + الأصول */
+function CaseExtras({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow; client?: Client }) {
+  const invalidate = useInvalidate();
+  const [showDeadline, setShowDeadline] = useState(false);
+  const [procKind, setProcKind] = useState("التبليغ");
+  const [procDate, setProcDate] = useState(vp.today);
+  const [procStatus, setProcStatus] = useState("جارية");
+  const [procNote, setProcNote] = useState("");
+  const [origTitle, setOrigTitle] = useState("");
+  const [origDir, setOrigDir] = useState<"received" | "returned">("received");
+  const [origDate, setOrigDate] = useState(vp.today);
+  const [signature, setSignature] = useState("");
+  const [err, setErr] = useState("");
+  const deadlines = (vp.data.deadlines || []).filter((d) => d.caseId === caseRow.id);
+  const procedures = (vp.data.procedures || []).filter((d) => d.caseId === caseRow.id);
+  const originals = (vp.data.originals || []).filter((d) => d.caseId === caseRow.id || (client && d.clientId === client.id && !d.caseId));
+  const run = async (fn: () => Promise<unknown>) => {
+    setErr("");
+    try { await fn(); invalidate(); } catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
+  };
+  return (
+    <>
+      <SectionTitle action={vp.arrange ? <AddButton label="أجل" onClick={() => setShowDeadline(!showDeadline)} /> : undefined}>
+        الآجال ⚠️
+      </SectionTitle>
+      {showDeadline && (
+        <div className="mb-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <DeadlineForm vp={vp} presetCaseId={caseRow.id} onClose={() => setShowDeadline(false)} />
+        </div>
+      )}
+      {deadlines.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-4 text-center text-base text-[var(--dim)]">ما كاين حتى أجل مسجل لهاد الملف.</p>
+      ) : (
+        <div className="flex flex-col gap-3">{deadlines.map((d) => <DeadlineRow key={d.id} vp={vp} d={d} />)}</div>
+      )}
+
+      <SectionTitle>الإجراءات</SectionTitle>
+      {procedures.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-4 text-center text-base text-[var(--dim)]">
+          التبليغ، المفوض القضائي، الخبرة، التنفيذ — كل واحد بتاريخو وحالتو.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {procedures.map((pr) => (
+            <div key={pr.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-lg font-bold text-[var(--text)]">{pr.kind}{pr.date ? ` · ${fmtDayShort.format(parseKey(pr.date))}` : ""}</p>
+                <Badge tone={pr.status === "سالات" ? "ok" : pr.status === "جارية" ? "brass" : "dim"}>{pr.status}</Badge>
+              </div>
+              {pr.note && <p className="mt-1 text-base text-[var(--dim)]">{pr.note}</p>}
+              {vp.arrange && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {["كتتسنى", "جارية", "سالات"].map((st) => (
+                    <button key={st} type="button" aria-pressed={pr.status === st}
+                      className={`min-h-11 rounded-xl px-3 text-base font-bold ${pr.status === st ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface-alt)] text-[var(--text)]"}`}
+                      onClick={() => run(() => api.saveProcedure({ token: vp.token, id: pr.id, caseId: pr.caseId, kind: pr.kind, date: pr.date, status: st, note: pr.note }))}>
+                      {st}
+                    </button>
+                  ))}
+                  <button type="button" aria-label="حيد الإجراء"
+                    className="flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-3 text-base font-bold text-[var(--danger)]"
+                    onClick={() => vp.confirmDelete("تحيد هاد الإجراء؟", () => api.deleteProcedure({ token: vp.token, id: pr.id }))}>
+                    <Icon d={I.trash} size={18} />
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {vp.arrange && (
+        <form className="mt-3 flex flex-col gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4"
+          onSubmit={(e) => { e.preventDefault(); run(async () => {
+            await api.saveProcedure({ token: vp.token, id: null, caseId: caseRow.id, kind: procKind, date: procDate, status: procStatus, note: procNote });
+            setProcNote("");
+          }); }}>
+          <div className="grid grid-cols-3 gap-2">
+            <Field label="الإجراء">
+              <select aria-label="نوع الإجراء" className={inputCls} value={procKind} onChange={(e) => setProcKind(e.target.value)}>
+                {PROCEDURE_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </Field>
+            <Field label="التاريخ">
+              <input aria-label="تاريخ الإجراء" type="date" className={inputCls} value={procDate} onChange={(e) => setProcDate(e.target.value)} />
+            </Field>
+            <Field label="الحالة">
+              <select aria-label="حالة الإجراء" className={inputCls} value={procStatus} onChange={(e) => setProcStatus(e.target.value)}>
+                {["كتتسنى", "جارية", "سالات"].map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </Field>
+          </div>
+          <Field label="ملاحظة">
+            <input aria-label="ملاحظة الإجراء" className={inputCls} value={procNote} onChange={(e) => setProcNote(e.target.value)} />
+          </Field>
+          <button type="submit" className={primaryBtn}>زيد الإجراء</button>
+        </form>
+      )}
+
+      <SectionTitle>الأصول (شنو خدينا / شنو رجعنا)</SectionTitle>
+      {originals.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-4 text-center text-base text-[var(--dim)]">
+          سجل الأصول اللي خديتي من الموكّل واللي رجعتي ليه، بالتوقيع.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {originals.map((o) => (
+            <div key={o.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-lg font-bold text-[var(--text)]">{o.title}</p>
+                <Badge tone={o.direction === "received" ? "brass" : "ok"}>
+                  {o.direction === "received" ? "خديناه من الموكّل" : "رجعناه للموكّل"}
+                </Badge>
+              </div>
+              <p className="mt-1 text-base text-[var(--dim)]">{o.date ? fmtDayShort.format(parseKey(o.date)) : ""}{o.note ? ` · ${o.note}` : ""}</p>
+              {o.signature && <img src={o.signature} alt="توقيع الموكّل" className="mt-2 h-20 rounded-xl border border-[var(--border)] bg-white object-contain" />}
+              {vp.arrange && vp.data.office?.isOwner && (
+                <button type="button" className="mt-2 flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+                  onClick={() => vp.confirmDelete("تحيد هاد الأصل من السجل؟", () => api.deleteOriginal({ token: vp.token, id: o.id }))}>
+                  <Icon d={I.trash} size={18} /> حيد
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {vp.arrange && client && (
+        <form className="mt-3 flex flex-col gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4"
+          onSubmit={(e) => { e.preventDefault(); run(async () => {
+            await api.saveOriginal({ token: vp.token, id: null, clientId: client.id, caseId: caseRow.id,
+              title: origTitle.trim(), direction: origDir, date: origDate, signature, note: "" });
+            setOrigTitle(""); setSignature("");
+          }); }}>
+          <Field label="الأصل *">
+            <input aria-label="اسم الأصل" className={inputCls} value={origTitle} onChange={(e) => setOrigTitle(e.target.value)} placeholder="مثال: أصل عقد الكراء" />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="الاتجاه">
+              <select aria-label="اتجاه الأصل" className={inputCls} value={origDir} onChange={(e) => setOrigDir(e.target.value as "received" | "returned")}>
+                <option value="received">خديناه من الموكّل</option>
+                <option value="returned">رجعناه للموكّل</option>
+              </select>
+            </Field>
+            <Field label="التاريخ">
+              <input aria-label="تاريخ الأصل" type="date" className={inputCls} value={origDate} onChange={(e) => setOrigDate(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="توقيع الموكّل">
+            <SignaturePad value={signature} onChange={setSignature} />
+          </Field>
+          <FormError msg={err} />
+          <button type="submit" className={primaryBtn} disabled={!origTitle.trim()}>سجل الأصل</button>
+        </form>
+      )}
+    </>
+  );
+}
+
+/** الأمان: كود ثانٍ TOTP + سجل التدقيق + نسخ/تصدير (الإعدادات) */
+function SecurityCard({ data, token }: { data: Data; token: string }) {
+  const invalidate = useInvalidate();
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [secret, setSecret] = useState("");
+  const [feesPin, setFeesPin] = useState("");
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const run = async (fn: () => Promise<void>) => {
+    setErr(""); setDone("");
+    try { await fn(); } catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
+  };
+  return (
+    <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+      <h2 className="text-xl font-bold text-[var(--text)]">الأمان والسر المهني 🔐</h2>
+      <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
+        بصراحة: الاتصال مشفر (HTTPS)، قاعدة البيانات مشفرة عند المزود، وكلمات السر
+        مهشية بـscrypt وما كتتخزنش كيف ما هي. ما كاينش تشفير من الطرف للطرف (E2E)
+        حيث الفريق والبحث خاصهم السيرفر — السر المهني محمي بالحسابات والصلاحيات
+        والكود الثاني وسجل التدقيق.
+      </p>
+      <FormError msg={err} />
+      {done && <p role="status" className="mt-2 rounded-xl bg-[var(--ok-bg)] px-4 py-3 font-semibold text-[var(--ok)]">{done}</p>}
+
+      <h3 className="mt-4 text-lg font-bold text-[var(--text)]">
+        الكود الثاني في التيليفون {data.account?.totpEnabled ? "— خدام ✓" : "— ما مفعلش"}
+      </h3>
+      <p className="mt-1 text-base text-[var(--dim)]">
+        كود من 6 أرقام من تطبيق مصادقة (Google Authenticator ولا بحالو) زيادة على كلمة السر.
+      </p>
+      <div className="mt-3 flex flex-col gap-3">
+        <Field label="كلمة السر الحالية">
+          <input type="password" aria-label="كلمة السر للأمان" dir="ltr" className={`${authInputCls} text-left`}
+            value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+        </Field>
+        {!data.account?.totpEnabled && !secret && (
+          <button type="button" className={primaryBtn} onClick={() => run(async () => {
+            const r = await api.totpSetup({ token, password });
+            setSecret(r.secret);
+            setDone("دخل هاد المفتاح في تطبيق المصادقة، من بعد أكد بالكود اللي يطلع ليك.");
+          })}>بدا تفعيل الكود الثاني</button>
+        )}
+        {secret && (
+          <>
+            <p className="break-all rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-center text-lg font-bold tracking-widest text-[var(--text)]" dir="ltr">{secret}</p>
+            <Field label="الكود من تطبيق المصادقة">
+              <input aria-label="كود المصادقة" dir="ltr" inputMode="numeric" maxLength={6}
+                className={`${authInputCls} text-center tracking-[0.5em]`} value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" />
+            </Field>
+            <button type="button" className={primaryBtn} onClick={() => run(async () => {
+              await api.totpConfirm({ token, code });
+              setSecret(""); setCode(""); setPassword("");
+              setDone("تفعل الكود الثاني ✓ من دابا الدخول خاصو كلمة السر + كود التيليفون.");
+              invalidate();
+            })}>أكد وفعل</button>
+          </>
+        )}
+        {data.account?.totpEnabled && (
+          <>
+            <Field label="كود التيليفون (باش تحيدو)">
+              <input aria-label="كود التيليفون للإلغاء" dir="ltr" inputMode="numeric" maxLength={6}
+                className={`${authInputCls} text-center tracking-[0.5em]`} value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" />
+            </Field>
+            <button type="button" className="min-h-12 rounded-full bg-[var(--danger-bg)] px-5 font-bold text-[var(--danger)]"
+              onClick={() => run(async () => {
+                await api.totpDisable({ token, password, code });
+                setCode(""); setPassword(""); setDone("تحيد الكود الثاني."); invalidate();
+              })}>حيد الكود الثاني</button>
+          </>
+        )}
+      </div>
+
+      {data.office?.isOwner && (
+        <>
+          <h3 className="mt-6 text-lg font-bold text-[var(--text)]">النسخة الاحتياطية والتصدير</h3>
+          <p className="mt-1 text-base text-[var(--dim)]">
+            نسخة يومية أوتوماتيك (آخر 7 أيام، بلا صور الوثائق الثقيلة) + تصدير كامل
+            ببيانات المكتب. الأتعاب في التصدير خاصها رمزها.
+          </p>
+          <div className="mt-3 flex flex-col gap-3">
+            <Field label="رمز الأتعاب (إلا بغيتيها في التصدير)">
+              <input type="password" aria-label="رمز الأتعاب للتصدير" dir="ltr" inputMode="numeric" maxLength={8}
+                className={`${authInputCls} text-center tracking-[0.5em]`} value={feesPin}
+                onChange={(e) => setFeesPin(e.target.value.replace(/\D/g, ""))} placeholder="••••" />
+            </Field>
+            <button type="button" className={primaryBtn} onClick={() => run(async () => {
+              const r = await api.exportData({ token, pin: feesPin });
+              downloadBlobFile(`dalil-export-${toKey(new Date())}.json`,
+                new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+              setDone("تنزل التصدير الكامل ✓ خزنو في بلاصة آمنة.");
+            })}>صدر بيانات المكتب كاملة</button>
+            <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] px-5 font-bold text-[var(--text)]">
+              استرجع من ملف تصدير
+              <input type="file" accept="application/json" className="hidden" aria-label="ملف الاسترجاع"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  run(async () => {
+                    const parsed = JSON.parse(await f.text());
+                    await api.importData({ token, data: parsed.data ?? parsed });
+                    setDone("تسترجعات البيانات ✓"); invalidate();
+                  });
+                }} />
+            </label>
+            {(data.backups || []).length > 0 && (
+              <div className="flex flex-col gap-2">
+                <p className="font-bold text-[var(--text)]">النسخ اليومية:</p>
+                {data.backups.map((b) => (
+                  <div key={b.date} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-alt)] px-4 py-2">
+                    <span className="font-semibold text-[var(--text)]" dir="ltr">{b.date}</span>
+                    <button type="button" className="min-h-11 rounded-xl bg-[var(--surface)] px-4 font-bold text-[var(--text)]"
+                      onClick={() => run(async () => {
+                        await api.restoreDailyBackup({ token, date: b.date });
+                        setDone(`تسترجعات نسخة ${b.date} ✓`); invalidate();
+                      })}>استرجع</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <h3 className="mt-6 text-lg font-bold text-[var(--text)]">سجل التدقيق — شكون شاف/بدل/مسح</h3>
+          {(data.audit || []).length === 0 ? (
+            <p className="mt-1 text-base text-[var(--dim)]">السجل خاوي دابا، غادي يتعمر مع الخدمة.</p>
+          ) : (
+            <div className="mt-2 flex max-h-80 flex-col gap-2 overflow-y-auto">
+              {data.audit.map((a) => (
+                <p key={a.id} className="rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-base text-[var(--text)]">
+                  <b>{a.actorName || "—"}</b> {a.action} {a.entity}
+                  {a.detail ? ` — ${a.detail}` : ""}
+                  <span className="block text-sm text-[var(--dim)]">
+                    {new Date(a.at).toLocaleString("fr-MA")}{a.role ? ` · ${a.role}` : ""}
+                  </span>
+                </p>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </section>
   );
@@ -6895,6 +7725,7 @@ function SettingsPage({
 
         <RemindersCard data={data} />
         {data.office?.isOwner && <FeesCard data={data} token={token} />}
+        <SecurityCard data={data} token={token} />
 
         <div className="mt-5 flex flex-col gap-3">
           {rows.map((r) => (
@@ -7056,6 +7887,7 @@ function PublicCaseView({ token }: { token: string }) {
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "today", label: "اليوم", icon: I.sun },
   { key: "planning", label: "التخطيط", icon: I.calendar },
+  { key: "deadlines", label: "الآجال", icon: I.clock },
   { key: "cases", label: "الملفات", icon: I.folder },
   { key: "clients", label: "الموكّلين", icon: I.users },
   { key: "archive", label: "الأرشيف", icon: I.archive },
@@ -7209,6 +8041,12 @@ export function App() {
     : null;
 
   const openCase = data && openCaseId ? data.cases.find((c) => c.id === openCaseId) : undefined;
+  useEffect(() => {
+    if (openCaseId && token) {
+      api.auditView({ token, entity: "ملف", entityId: openCaseId, detail: "" }).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCaseId]);
   const openClient =
     data && openClientId ? data.clients.find((c) => c.id === openClientId) : undefined;
 
@@ -7277,7 +8115,9 @@ export function App() {
               const openTasks =
                 t.key === "tasks" && data
                   ? visibleTasks(data).filter((x) => !x.done && x.date <= today).length
-                  : 0;
+                  : t.key === "deadlines" && data
+                    ? (data.deadlines || []).filter((x) => !x.done && x.date <= addDaysKey(today, 7)).length
+                    : 0;
               return (
                 <button
                   key={t.key}
@@ -7332,6 +8172,8 @@ export function App() {
               <TodayView vp={vp} />
             ) : tab === "planning" ? (
               <PlanningView vp={vp} />
+            ) : tab === "deadlines" ? (
+              <DeadlinesView vp={vp} />
             ) : tab === "cases" ? (
               <CasesView vp={vp} />
             ) : tab === "clients" ? (

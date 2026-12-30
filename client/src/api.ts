@@ -16,6 +16,7 @@ export interface Account {
   approvedAt: number | null;
   trialEndsAt: number | null;
   paidUntil: number | null;
+  totpEnabled: boolean;
 }
 
 export interface Client {
@@ -27,6 +28,9 @@ export interface Client {
   cin: string;
   address: string;
   notes: string;
+  clientType: "person" | "company";
+  ice: string;
+  email: string;
 }
 
 export interface CaseUpdate {
@@ -49,6 +53,11 @@ export interface CaseRow {
   shareToken: string;
   court: string;
   opponent: string;
+  opponentLawyer: string;
+  officeNumber: string;
+  chamber: string;
+  judge: string;
+  stage: string;
   caseType: string;
   status: "open" | "judged" | "closed";
   archived: boolean;
@@ -64,6 +73,7 @@ export interface Session {
   courtroom: string;
   result: string;
   done: boolean;
+  postponeReason: string;
 }
 
 export interface Doc {
@@ -148,6 +158,14 @@ export interface FeeEntry {
   payments: FeePayment[];
 }
 
+export interface Deadline { id:number; caseId:number; kind:string; date:string; note:string; confirmed:boolean; done:boolean; doneAt:number|null; doneById:number|null; createdById:number|null; createdAt:number; }
+export interface Procedure { id:number; caseId:number; kind:string; date:string; status:string; note:string; createdById:number|null; createdAt:number; }
+export interface Original { id:number; caseId:number|null; clientId:number; title:string; direction:"received"|"returned"; date:string; signature:string; note:string; createdById:number|null; createdAt:number; }
+export interface AuditRow { id:number; actorId:number|null; actorName:string; role:string; action:string; entity:string; entityId:number|null; detail:string; at:number; }
+export interface FeeExpense { id:number; caseId:number; date:string; kind:string; amount:number; note:string; }
+export interface ClientFund { id:number; caseId:number; date:string; direction:"in"|"out"; amount:number; note:string; }
+export interface FeesData { enabled:boolean; entries:FeeEntry[]; expenses:FeeExpense[]; clientFunds:ClientFund[]; }
+
 export interface Data {
   locked: boolean;
   sessionToken: string;
@@ -168,6 +186,11 @@ export interface Data {
   savedDocuments: SavedDoc[];
   feesEnabled: boolean;
   feesHasPin: boolean;
+  deadlines: Deadline[];
+  procedures: Procedure[];
+  originals: Original[];
+  audit: AuditRow[];
+  backups: { date:string; at:number }[];
 }
 
 interface ActionResponses {
@@ -204,19 +227,29 @@ interface ActionResponses {
   adminSetPrimary: { ok: true };
   adminSetPaidUntil: { ok: true };
   changeMyPassword: { ok: true };
-  feesUnlock: { enabled: boolean; entries: FeeEntry[] };
+  feesUnlock: FeesData;
   feesSetup: { ok: true; enabled: boolean };
   feesSetEnabled: { ok: true; enabled: boolean };
-  feesSaveEntry: { ok: true; entries: FeeEntry[] };
-  feesAddPayment: { ok: true; entries: FeeEntry[] };
-  feesDeletePayment: { ok: true; entries: FeeEntry[] };
-  feesDeleteEntry: { ok: true; entries: FeeEntry[] };
+  feesSaveEntry: { ok: true } & FeesData;
+  feesAddPayment: { ok: true } & FeesData;
+  feesDeletePayment: { ok: true } & FeesData;
+  feesDeleteEntry: { ok: true } & FeesData;
   officeCreateMember: { id: number };
   officeCreateInvite: { code: string; expiresAt: number };
   officeJoin: { ok: true };
   officeRemoveMember: { ok: true };
   officeSetMemberRole: { ok: true };
   officeLeave: { ok: true };
+  checkConflict: { matches: { clientId:number; name:string; reasons:string[]; cases:number }[] };
+  saveDeadline: { id:number }; toggleDeadline: { ok:true }; deleteDeadline: { ok:true };
+  saveProcedure: { id:number }; deleteProcedure: { ok:true };
+  saveOriginal: { id:number }; deleteOriginal: { ok:true };
+  feesAddExpense: { ok:true } & FeesData; feesDeleteExpense: { ok:true } & FeesData;
+  feesAddClientFund: { ok:true } & FeesData; feesDeleteClientFund: { ok:true } & FeesData;
+  totpSetup: { secret:string; otpauth:string }; totpConfirm: { ok:true }; totpDisable: { ok:true };
+  auditView: { ok:true };
+  exportData: { exportedAt:number; office:string; data:unknown };
+  importData: { ok:true }; restoreDailyBackup: { ok:true };
 }
 
 export type ApiResponse<_Api, K extends keyof ActionResponses> = ActionResponses[K];
