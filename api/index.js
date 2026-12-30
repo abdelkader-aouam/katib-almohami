@@ -477,7 +477,9 @@ function emptyWs() {
   return {
     v: 2, clients: [], cases: [], sessions: [], documents: [], tasks: [],
     files: [], savedDocuments: [],
-    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1, caseUpdates: 1 },
+    // الأتعاب: خاصة بمول المكتب وحدو، مقفولة بـPIN، وما كترجعش في getAll.
+    fees: { enabled: false, pinHash: '', failed: 0, lockedUntil: null, entries: [] },
+    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1, caseUpdates: 1, fees: 1, feePayments: 1 },
   };
 }
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
@@ -661,6 +663,34 @@ function normalizeWs(raw) {
     ...arr(src.files).map((f) => fileOf(f, false)),
     ...arr(src.uploads).map((u) => fileOf(u, true)),
   ];
+  // الأتعاب: كنحافظو عليها كيف ما هي (PIN مهشّى، بلا ما تبان في getAll).
+  const srcFees = src.fees && typeof src.fees === 'object' && !Array.isArray(src.fees) ? src.fees : {};
+  const money = (v) => {
+    const n = typeof v === 'string' ? Number(v.replace(',', '.')) : v;
+    return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
+  };
+  ws.fees = {
+    enabled: !!srcFees.enabled,
+    pinHash: str(srcFees.pinHash),
+    failed: Number.isInteger(srcFees.failed) ? srcFees.failed : 0,
+    lockedUntil: toMs(srcFees.lockedUntil),
+    entries: arr(srcFees.entries).map((e) => ({
+      id: intOrNull(e && e.id) || (ws.nextIds.fees = Math.max(ws.nextIds.fees || 1, 1), ws.nextIds.fees++),
+      caseId: intOrNull(e && e.caseId) || 0,
+      agreed: money(e && e.agreed),
+      payments: arr(e && e.payments).map((pay) => ({
+        id: intOrNull(pay && pay.id) || (ws.nextIds.feePayments = Math.max(ws.nextIds.feePayments || 1, 1), ws.nextIds.feePayments++),
+        date: /^\d{4}-\d{2}-\d{2}$/.test(str(pay && pay.date)) ? str(pay.date) : '',
+        amount: money(pay && pay.amount),
+        method: ['cash', 'bank'].includes(pay && pay.method) ? pay.method : 'cash',
+        note: str(pay && pay.note),
+      })).filter((pay) => pay.amount > 0),
+    })).filter((e) => e.caseId > 0),
+  };
+  ws.nextIds.fees = Math.max((src.nextIds && intOrNull(src.nextIds.fees)) || 1,
+    ws.fees.entries.reduce((m, e) => Math.max(m, e.id), 0) + 1);
+  ws.nextIds.feePayments = Math.max((src.nextIds && intOrNull(src.nextIds.feePayments)) || 1,
+    ws.fees.entries.reduce((m, e) => Math.max(m, ...e.payments.map((pay) => pay.id), 0), 0) + 1);
   ws.savedDocuments = arr(src.savedDocuments).map((d) => ({
     id: idOf('savedDocuments', d),
     clientId: intOrNull(d.clientId), caseId: intOrNull(d.caseId),
@@ -869,6 +899,7 @@ function deleteClientFromWs(ws, id) {
   ws.tasks = ws.tasks.filter((t) => !caseIds.has(t.caseId));
   ws.files = ws.files.filter((f) => f.clientId !== id);
   ws.savedDocuments = ws.savedDocuments.filter((d) => d.clientId !== id);
+  if (ws.fees) ws.fees.entries = ws.fees.entries.filter((e) => !caseIds.has(e.caseId));
   ws.cases = ws.cases.filter((c) => c.clientId !== id);
   ws.clients = ws.clients.filter((c) => c.id !== id);
 }
@@ -880,6 +911,7 @@ function deleteCaseFromWs(ws, id) {
   // الملفات المصورة والوثائق المحفوظة كتبقى عند الموكّل بلا ملف.
   ws.files.forEach((f) => { if (f.caseId === id) f.caseId = null; });
   ws.savedDocuments.forEach((d) => { if (d.caseId === id) d.caseId = null; });
+  if (ws.fees) ws.fees.entries = ws.fees.entries.filter((e) => e.caseId !== id);
   ws.cases = ws.cases.filter((c) => c.id !== id);
 }
 
@@ -903,6 +935,7 @@ const actions = {
       return {
         ...base, locked: true, clients: [], cases: [], sessions: [],
         documents: [], tasks: [], files: [], savedDocuments: [],
+        feesEnabled: false, feesHasPin: false,
       };
     }
     const ws = await loadWs(office.ownerId);
@@ -927,6 +960,9 @@ const actions = {
         createdAt: f.createdAt,
       })),
       savedDocuments: [...ws.savedDocuments].sort((a, b) => a.id - b.id),
+      // الأتعاب: غير علم التفعيل لمول المكتب؛ المبالغ ما كتخرجش من هنا أبداً.
+      feesEnabled: office.isOwner ? !!ws.fees?.enabled : false,
+      feesHasPin: office.isOwner ? !!ws.fees?.pinHash : false,
     };
   },
 
@@ -1058,6 +1094,136 @@ const actions = {
     await store.deleteSession(tokenOf(args, ctx));
     ctx.clearCookie();
     return { ok: true };
+  },
+
+
+  /* ---------- الأتعاب (مول المكتب وحدو + PIN) ----------
+     الكاتب/الفريق ما كيشوفو حتى المبالغ: getAll ما كيرجعهاش، وكل
+     action هنا كتطلب مول المكتب + PIN صحيح في كل مرة (بلا token فتح).
+     5 محاولات غالطة = قفل 5 دقائق. */
+  async feesUnlock(args, ctx) {
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    const ws = await loadWs(ownerId);
+    const fees = ws.fees;
+    if (!fees.pinHash) fail('الأتعاب باقي ما تفعلاتش');
+    if (fees.lockedUntil && fees.lockedUntil > Date.now()) {
+      fail('محاولات كثيرة غالطة في رمز الأتعاب، تسنى شوية وعاود');
+    }
+    if (!/^\d{4,8}$/.test(pin) || !checkPass(pin, fees.pinHash)) {
+      fees.failed = (fees.failed || 0) + 1;
+      if (fees.failed >= MAX_FAILED) { fees.failed = 0; fees.lockedUntil = Date.now() + LOCKOUT_MS; }
+      await store.saveWorkspace(ownerId, ws);
+      fail('رمز الأتعاب غالط', 401);
+    }
+    if (fees.failed || fees.lockedUntil) {
+      fees.failed = 0; fees.lockedUntil = null;
+      await store.saveWorkspace(ownerId, ws);
+    }
+    return { enabled: !!fees.enabled, entries: fees.entries };
+  },
+
+  async feesSetup(args, ctx) {
+    // أول تفعيل: PIN جديد. تبديل PIN: خاص القديم.
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    if (!/^\d{4,8}$/.test(pin)) fail('رمز الأتعاب خاصو يكون من 4 حتى 8 ديال الأرقام');
+    return mutateWs(ownerId, (ws) => {
+      if (ws.fees.pinHash) {
+        const oldPin = typeof args.oldPin === 'string' ? args.oldPin : '';
+        if (!checkPass(oldPin, ws.fees.pinHash)) fail('الرمز القديم غالط', 401);
+      }
+      ws.fees.pinHash = hashPass(pin);
+      ws.fees.enabled = true;
+      ws.fees.failed = 0; ws.fees.lockedUntil = null;
+      return { ok: true, enabled: true };
+    });
+  },
+
+  async feesSetEnabled(args, ctx) {
+    const enabled = boolField(args, 'enabled');
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.pinHash) fail('فعل الأتعاب أولا برمز خاص بيها');
+      if (!checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ws.fees.enabled = enabled;
+      return { ok: true, enabled };
+    });
+  },
+
+  async feesSaveEntry(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const agreedRaw = typeof args.agreed === 'string' ? Number(args.agreed.replace(',', '.')) : args.agreed;
+    if (typeof agreedRaw !== 'number' || !Number.isFinite(agreedRaw) || agreedRaw < 0 || agreedRaw > 1e9) {
+      fail('دخل مبلغ الأتعاب المتفق عليها صحيح');
+    }
+    const agreed = Math.round(agreedRaw * 100) / 100;
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ownCase(ws, caseId);
+      let entry = ws.fees.entries.find((e) => e.caseId === caseId);
+      if (!entry) {
+        entry = { id: ws.nextIds.fees++, caseId, agreed, payments: [] };
+        ws.fees.entries.push(entry);
+      } else entry.agreed = agreed;
+      return { ok: true, entries: ws.fees.entries };
+    });
+  },
+
+  async feesAddPayment(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const date = dateField(args, 'date');
+    const amountRaw = typeof args.amount === 'string' ? Number(args.amount.replace(',', '.')) : args.amount;
+    if (typeof amountRaw !== 'number' || !Number.isFinite(amountRaw) || amountRaw <= 0 || amountRaw > 1e9) {
+      fail('دخل مبلغ الدفعة صحيح');
+    }
+    const method = enumField(args, 'method', ['cash', 'bank'], 'cash', 'خاص تختار كاش ولا بنك');
+    const note = strField(args, 'note', { max: 200, def: '' });
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ownCase(ws, caseId);
+      let entry = ws.fees.entries.find((e) => e.caseId === caseId);
+      if (!entry) {
+        entry = { id: ws.nextIds.fees++, caseId, agreed: 0, payments: [] };
+        ws.fees.entries.push(entry);
+      }
+      entry.payments.push({
+        id: ws.nextIds.feePayments++, date,
+        amount: Math.round(amountRaw * 100) / 100, method, note,
+      });
+      entry.payments.sort((a, b) => (a.date < b.date ? -1 : 1));
+      return { ok: true, entries: ws.fees.entries };
+    });
+  },
+
+  async feesDeletePayment(args, ctx) {
+    const entryId = idField(args, 'entryId');
+    const paymentId = idField(args, 'paymentId');
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      const entry = ws.fees.entries.find((e) => e.id === entryId);
+      if (!entry) fail('هاد الأتعاب ما كايناش');
+      entry.payments = entry.payments.filter((pay) => pay.id !== paymentId);
+      return { ok: true, entries: ws.fees.entries };
+    });
+  },
+
+  async feesDeleteEntry(args, ctx) {
+    const entryId = idField(args, 'entryId');
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ws.fees.entries = ws.fees.entries.filter((e) => e.id !== entryId);
+      return { ok: true, entries: ws.fees.entries };
+    });
   },
 
   async changeMyPassword(args, ctx) {
