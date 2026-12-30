@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, fileToBase64 } from "./sdk-client";
 import { PdfViewer } from "./pdf-viewer";
-import { api, type ApiResponse } from "./api";
+import { api, type ApiResponse, type FeeEntry } from "./api";
 import {
   TEMPLATES,
   TEMPLATE_CATEGORIES,
@@ -5352,6 +5352,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "اضغط أيقونة الإعدادات ⚙ في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
       "من الإعدادات تختار وضع الاستعمال: «تعديل» هو الوضع الافتراضي، وبه تدير عملك بنفسك وتضيف الموكّلين والملفات والمواعيد وتعدّلها وتتحمّل نتيجة أعمالك؛ أما «مشاهدة» فهو اختيار للاطّلاع فقط، وفيه تختفي أزرار الإضافة وتظهر رسالة «انت في وضع مشاهدة» مع زر «بدّل لوضع تعديل» للتبديل مباشرة.",
       "من الإعدادات أيضًا: «المكتب والفريق» لإضافة الأعضاء وإسناد المهام، و«دليل الاستعمال»، و«شروط الاستعمال وحماية البيانات».",
+      "«الأتعاب» في الإعدادات خاصة بصاحب المكتب وحده: تُفعَّل برمز خاص بها، ولا يراها الكاتب ولا تظهر في رابط الموكّل، وتسجّل فيها الأتعاب المتفق عليها والدفعات (كاش أو بنك) والباقي عند كل موكّل.",
       "لتغيير كلمة سرك اضغط «بدل كلمة السر ديالي» داخل الإعدادات، وأدخل كلمة السر الحالية ثم الجديدة.",
       "إدارة الحسابات (الموافقة على الطلبات، التوقيف، تتبع الاشتراك) تظهر في الإعدادات للمدير وحده.",
       "للخروج من الحساب اضغط «خروج» في أسفل الإعدادات. يبقى الحساب مفتوحًا على الهاتف حتى تخرج بنفسك."
@@ -6246,6 +6247,226 @@ function ChangePasswordCard({ token }: { token: string }) {
 
 
 
+/** الأتعاب: خاصة بمول المكتب وحدو. الكاتب ما كيشوفهاش أصلاً
+ *  (المبالغ ما كترجعش في getAll)، وحتى إلا كان الحساب مفتوح
+ *  قدامو، خاص رمز PIN خاص بالأتعاب باش تبان. الفتح كيبقى غير
+ *  في الذاكرة وكيتصد ملي كتخرج من الإعدادات ولا كتبرك «سد». */
+type FeeEntryT = FeeEntry;
+const fmtMoney = (n: number) =>
+  `${n.toLocaleString("fr-MA", { maximumFractionDigits: 2 })} درهم`;
+function FeesCard({ data, token }: { data: Data; token: string }) {
+  const invalidate = useInvalidate();
+  const [pin, setPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [unlockedPin, setUnlockedPin] = useState("");
+  const [entries, setEntries] = useState<FeeEntryT[] | null>(null);
+  const [enabled, setEnabled] = useState(data.feesEnabled);
+  const [err, setErr] = useState("");
+  const [caseId, setCaseId] = useState("");
+  const [agreed, setAgreed] = useState("");
+  const [payCaseId, setPayCaseId] = useState("");
+  const [payDate, setPayDate] = useState(() => toKey(new Date()));
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState<"cash" | "bank">("cash");
+  const [payNote, setPayNote] = useState("");
+  const unlocked = entries !== null && unlockedPin !== "";
+  const lock = () => { setEntries(null); setUnlockedPin(""); setPin(""); };
+  const run = async (fn: () => Promise<{ entries: FeeEntryT[] }>) => {
+    setErr("");
+    try { const r = await fn(); setEntries(r.entries); }
+    catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
+  };
+  const totalRemaining = (entries ?? []).reduce(
+    (sum, e) => sum + Math.max(0, e.agreed - e.payments.reduce((a, p) => a + p.amount, 0)), 0);
+  const totalPaid = (entries ?? []).reduce(
+    (sum, e) => sum + e.payments.reduce((a, p) => a + p.amount, 0), 0);
+  const caseLabel = (id: number) => {
+    const c = data.cases.find((x) => x.id === id);
+    if (!c) return `ملف ${id}`;
+    const client = data.clients.find((x) => x.id === c.clientId)?.name ?? "";
+    return [client, c.subject, fullCaseNumber(c)].filter(Boolean).join(" — ");
+  };
+  const pinInput = (value: string, set: (v: string) => void, label: string) => (
+    <input type="password" inputMode="numeric" autoComplete="off" dir="ltr"
+      aria-label={label} placeholder="••••" maxLength={8}
+      className={`${authInputCls} text-center tracking-[0.5em]`}
+      value={value} onChange={(e) => set(e.target.value.replace(/\D/g, ""))} />
+  );
+  return (
+    <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+      <h2 className="text-xl font-bold text-[var(--text)]">الأتعاب 💰</h2>
+      <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
+        خاصة بيك انت بوحدك: الكاتب والفريق ما كيشوفوهاش، وما كتبانش
+        في رابط الموكّل ولا في جلسات الشهر. مقفولة برمز خاص بيها.
+      </p>
+      <FormError msg={err} />
+      {!data.feesHasPin && !unlocked && (
+        <form className="mt-3 flex flex-col gap-3" onSubmit={async (e: FormEvent) => {
+          e.preventDefault();
+          if (!/^\d{4,8}$/.test(newPin)) return setErr("الرمز خاصو يكون من 4 حتى 8 ديال الأرقام");
+          setErr("");
+          try {
+            await api.feesSetup({ token, pin: newPin });
+            setEnabled(true); setUnlockedPin(newPin); setNewPin("");
+            const r = await api.feesUnlock({ token, pin: newPin });
+            setEntries(r.entries); invalidate();
+          } catch (ex) { setErr(ex instanceof Error ? ex.message : "وقع مشكل"); }
+        }}>
+          <Field label="اختار رمز الأتعاب (4 حتى 8 أرقام) باش تفعلها">
+            {pinInput(newPin, setNewPin, "رمز الأتعاب الجديد")}
+          </Field>
+          <button type="submit" className={primaryBtn}><Icon d={I.lock} /> فعل الأتعاب</button>
+        </form>
+      )}
+      {data.feesHasPin && !unlocked && (
+        <form className="mt-3 flex flex-col gap-3" onSubmit={async (e: FormEvent) => {
+          e.preventDefault(); setErr("");
+          try {
+            const r = await api.feesUnlock({ token, pin });
+            setEnabled(r.enabled); setEntries(r.entries); setUnlockedPin(pin); setPin("");
+          } catch (ex) { setErr(ex instanceof Error ? ex.message : "وقع مشكل"); }
+        }}>
+          <Field label="رمز الأتعاب">{pinInput(pin, setPin, "رمز الأتعاب")}</Field>
+          <button type="submit" className={primaryBtn}><Icon d={I.lock} /> حل الأتعاب</button>
+        </form>
+      )}
+      {unlocked && (
+        <div className="mt-3 flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-1" role="group" aria-label="الأتعاب خدامة ولا مسدودة">
+            {[true, false].map((on) => (
+              <button key={String(on)} type="button" aria-pressed={enabled === on}
+                className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${enabled === on ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"}`}
+                onClick={async () => {
+                  try {
+                    await api.feesSetEnabled({ token, pin: unlockedPin, enabled: on });
+                    setEnabled(on); invalidate();
+                  } catch (ex) { setErr(ex instanceof Error ? ex.message : "وقع مشكل"); }
+                }}>{on ? "خدامة" : "مسدودة"}</button>
+            ))}
+          </div>
+          {!enabled && (
+            <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-bold text-[var(--text)]">
+              الأتعاب مسدودة: ما تقدرش تزيد ولا تبدل حتى تعاود تشعلها. الأرقام اللي عندك باقيين محفوظين.
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-3 text-center">
+            <div className="rounded-2xl bg-[var(--surface-alt)] p-3">
+              <p className="text-sm font-semibold text-[var(--dim)]">الباقي عند الموكّلين</p>
+              <p className="text-xl font-extrabold text-[var(--text)]">{fmtMoney(totalRemaining)}</p>
+            </div>
+            <div className="rounded-2xl bg-[var(--surface-alt)] p-3">
+              <p className="text-sm font-semibold text-[var(--dim)]">مجموع اللي تخلص</p>
+              <p className="text-xl font-extrabold text-[var(--text)]">{fmtMoney(totalPaid)}</p>
+            </div>
+          </div>
+          {(entries ?? []).length === 0 && (
+            <p className="text-base text-[var(--dim)]">ما كاينة حتى أتعاب مسجلة باقي. زيد أول ملف لتحت.</p>
+          )}
+          {(entries ?? []).map((entry) => {
+            const paid = entry.payments.reduce((a, p) => a + p.amount, 0);
+            const remaining = entry.agreed - paid;
+            return (
+              <div key={entry.id} className="rounded-2xl border border-[var(--border)] p-4">
+                <p className="text-base font-bold text-[var(--text)]">{caseLabel(entry.caseId)}</p>
+                <p className="mt-1 text-base text-[var(--dim)]">
+                  المتفق عليها: <b className="text-[var(--text)]">{fmtMoney(entry.agreed)}</b>
+                  {" · "}تخلص: <b className="text-[var(--text)]">{fmtMoney(paid)}</b>
+                  {" · "}الباقي: <b className="text-[var(--text)]">{fmtMoney(Math.max(0, remaining))}</b>
+                  {remaining < 0 ? ` (زايد ${fmtMoney(-remaining)})` : ""}
+                </p>
+                {entry.payments.map((pay) => (
+                  <p key={pay.id} className="mt-1 flex items-center justify-between gap-2 text-base text-[var(--dim)]">
+                    <span>{fmtDayShort.format(parseKey(pay.date))} · {fmtMoney(pay.amount)} · {pay.method === "cash" ? "كاش" : "بنك"}{pay.note ? ` · ${pay.note}` : ""}</span>
+                    {enabled && (
+                      <button type="button" aria-label="حيد هاد الدفعة" className="shrink-0 text-[var(--danger)]"
+                        onClick={() => run(() => api.feesDeletePayment({ token, pin: unlockedPin, entryId: entry.id, paymentId: pay.id }))}>
+                        <Icon d={I.trash} size={20} />
+                      </button>
+                    )}
+                  </p>
+                ))}
+                {enabled && (
+                  <button type="button" className="mt-2 text-base font-bold text-[var(--danger)]"
+                    onClick={() => run(() => api.feesDeleteEntry({ token, pin: unlockedPin, entryId: entry.id }))}>
+                    حيد أتعاب هاد الملف
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {enabled && (
+            <>
+              <form className="flex flex-col gap-3 rounded-2xl bg-[var(--surface-alt)] p-4" onSubmit={(e: FormEvent) => {
+                e.preventDefault();
+                if (!caseId) return setErr("اختار الملف");
+                run(() => api.feesSaveEntry({ token, pin: unlockedPin, caseId: Number(caseId), agreed: Number(agreed.replace(",", ".")) }));
+              }}>
+                <p className="text-base font-bold text-[var(--text)]">الأتعاب المتفق عليها في ملف</p>
+                <Field label="الملف">
+                  <select aria-label="الملف" className={inputCls} value={caseId} onChange={(e) => setCaseId(e.target.value)}>
+                    <option value="">اختار الملف…</option>
+                    {data.cases.map((c) => <option key={c.id} value={c.id}>{caseLabel(c.id)}</option>)}
+                  </select>
+                </Field>
+                <Field label="المبلغ المتفق عليه (درهم)">
+                  <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" aria-label="المبلغ المتفق عليه"
+                    className={`${inputCls} text-left`} value={agreed} onChange={(e) => setAgreed(e.target.value)} placeholder="5000" />
+                </Field>
+                <button type="submit" className={primaryBtn}>سجل الأتعاب</button>
+              </form>
+              <form className="flex flex-col gap-3 rounded-2xl bg-[var(--surface-alt)] p-4" onSubmit={(e: FormEvent) => {
+                e.preventDefault();
+                if (!payCaseId) return setErr("اختار الملف اللي تخلص");
+                run(async () => {
+                  const r = await api.feesAddPayment({
+                    token, pin: unlockedPin, caseId: Number(payCaseId), date: payDate,
+                    amount: Number(payAmount.replace(",", ".")), method: payMethod, note: payNote,
+                  });
+                  setPayAmount(""); setPayNote("");
+                  return r;
+                });
+              }}>
+                <p className="text-base font-bold text-[var(--text)]">دفعة جديدة</p>
+                <Field label="الملف">
+                  <select aria-label="ملف الدفعة" className={inputCls} value={payCaseId} onChange={(e) => setPayCaseId(e.target.value)}>
+                    <option value="">اختار الملف…</option>
+                    {data.cases.map((c) => <option key={c.id} value={c.id}>{caseLabel(c.id)}</option>)}
+                  </select>
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="التاريخ">
+                    <input type="date" dir="ltr" aria-label="تاريخ الدفعة" className={`${inputCls} text-left`}
+                      value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+                  </Field>
+                  <Field label="المبلغ (درهم)">
+                    <input type="number" inputMode="decimal" min="0" step="any" dir="ltr" aria-label="مبلغ الدفعة"
+                      className={`${inputCls} text-left`} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="2000" />
+                  </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1" role="group" aria-label="كاش ولا بنك">
+                  {([["cash", "كاش"], ["bank", "بنك"]] as const).map(([v, label]) => (
+                    <button key={v} type="button" aria-pressed={payMethod === v}
+                      className={`min-h-12 rounded-xl px-3 py-2 text-base font-bold ${payMethod === v ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"}`}
+                      onClick={() => setPayMethod(v)}>{label}</button>
+                  ))}
+                </div>
+                <Field label="ملاحظة (اختيارية)">
+                  <input type="text" aria-label="ملاحظة الدفعة" className={inputCls} maxLength={200}
+                    value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="مثال: الدفعة الأولى" />
+                </Field>
+                <button type="submit" className={primaryBtn}>سجل الدفعة</button>
+              </form>
+            </>
+          )}
+          <button type="button" className={ghostBtn} onClick={lock}>
+            <Icon d={I.lock} size={20} /> سد الأتعاب
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** إعدادات تنبيهات الجلسات: خدامة في ابليكاسيو الهاتف، التنبيه
  *  كيوصل نهار قبل الجلسة وصباحها حتى إلا ما فتحتيش الابليكاسيو. */
 function RemindersCard({ data }: { data: Data }) {
@@ -6506,6 +6727,7 @@ function SettingsPage({
         </section>
 
         <RemindersCard data={data} />
+        {data.office?.isOwner && <FeesCard data={data} token={token} />}
 
         <div className="mt-5 flex flex-col gap-3">
           {rows.map((r) => (

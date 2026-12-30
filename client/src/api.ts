@@ -132,6 +132,20 @@ export interface SavedDoc {
   updatedAt: number;
 }
 
+export interface FeePayment {
+  id: number;
+  date: string;
+  amount: number;
+  method: "cash" | "bank";
+  note: string;
+}
+export interface FeeEntry {
+  id: number;
+  caseId: number;
+  agreed: number;
+  payments: FeePayment[];
+}
+
 export interface Data {
   locked: boolean;
   sessionToken: string;
@@ -150,6 +164,8 @@ export interface Data {
   tasks: Task[];
   files: ClientFile[];
   savedDocuments: SavedDoc[];
+  feesEnabled: boolean;
+  feesHasPin: boolean;
 }
 
 interface ActionResponses {
@@ -185,6 +201,13 @@ interface ActionResponses {
   adminSetPrimary: { ok: true };
   adminSetPaidUntil: { ok: true };
   changeMyPassword: { ok: true };
+  feesUnlock: { enabled: boolean; entries: FeeEntry[] };
+  feesSetup: { ok: true; enabled: boolean };
+  feesSetEnabled: { ok: true; enabled: boolean };
+  feesSaveEntry: { ok: true; entries: FeeEntry[] };
+  feesAddPayment: { ok: true; entries: FeeEntry[] };
+  feesDeletePayment: { ok: true; entries: FeeEntry[] };
+  feesDeleteEntry: { ok: true; entries: FeeEntry[] };
   officeCreateMember: { id: number };
   officeCreateInvite: { code: string; expiresAt: number };
   officeJoin: { ok: true };
