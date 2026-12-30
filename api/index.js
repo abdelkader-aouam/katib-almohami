@@ -35,6 +35,36 @@ const checkPass = (pw, stored) => {
   return buf.length === calc.length && crypto.timingSafeEqual(calc, buf);
 };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+/* ---------- الكود الثاني في التيليفون (TOTP، تطبيق مصادقة) ---------- */
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Encode(buf) {
+  let bits = 0, val = 0, out = '';
+  for (const b of buf) { val = (val << 8) | b; bits += 8;
+    while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function base32Decode(str) {
+  let bits = 0, val = 0; const out = [];
+  for (const ch of String(str).toUpperCase().replace(/[^A-Z2-7]/g, '')) {
+    val = (val << 5) | B32.indexOf(ch); bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function totpCode(secret, atMs) {
+  const counter = Math.floor(atMs / 30000);
+  const buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(counter));
+  const h = crypto.createHmac('sha1', base32Decode(secret)).update(buf).digest();
+  const o = h[h.length - 1] & 15;
+  const code = ((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1000000;
+  return String(code).padStart(6, '0');
+}
+function checkTotp(secret, code) {
+  if (!secret || !/^\d{6}$/.test(String(code || ''))) return false;
+  const now = Date.now();
+  return [-30000, 0, 30000].some((d) => totpCode(secret, now + d) === String(code));
+}
 const normalizeUsername = (u) => String(u || '').trim().toLowerCase();
 const toMs = (v) => {
   if (v === null || v === undefined || v === '') return null;
@@ -67,7 +97,7 @@ function accountOut(a) {
     lastLoginAt: toMs(a.last_login_at),
     approvedAt,
     trialEndsAt: approvedAt === null ? null : approvedAt + TRIAL_MS,
-    paidUntil: toMs(a.paid_until),
+    paidUntil: toMs(a.paid_until), totpEnabled: !!a.totp_enabled,
   };
 }
 const publicUser = (u) => ({
@@ -115,6 +145,8 @@ async function ensureTables() {
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS totp_secret TEXT`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`;
       // روابط الموكّل الخاصة: غير hash ديال token كيتخزن هنا للبحث السريع.
       // المكتب والفريق: مول المكتب هو صاحب workspace، والأعضاء كيدخلو
       // لبيانات مكتبو بحساباتهم. عضو في مكتب واحد فقط (member_id فريد).
@@ -168,7 +200,7 @@ function localSave(db) {
 
 const ACCOUNT_COLUMNS = [
   'name', 'username', 'password_hash', 'role', 'is_admin', 'status', 'profession',
-  'is_primary', 'failed_attempts', 'locked_until', 'last_login_at', 'approved_at', 'paid_until',
+  'is_primary', 'failed_attempts', 'locked_until', 'last_login_at', 'approved_at', 'paid_until', 'totp_secret', 'totp_enabled',
 ];
 const TIME_COLUMNS = new Set(['locked_until', 'last_login_at', 'approved_at', 'paid_until']);
 const dbValue = (col, v) => {
@@ -476,10 +508,10 @@ function composeCaseNumber(seq, code, year, fallback) {
 function emptyWs() {
   return {
     v: 2, clients: [], cases: [], sessions: [], documents: [], tasks: [],
-    files: [], savedDocuments: [],
+    files: [], savedDocuments: [], deadlines: [], procedures: [], originals: [], audit: [], backups: [],
     // الأتعاب: خاصة بمول المكتب وحدو، مقفولة بـPIN، وما كترجعش في getAll.
-    fees: { enabled: false, pinHash: '', failed: 0, lockedUntil: null, entries: [] },
-    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1, caseUpdates: 1, fees: 1, feePayments: 1 },
+    fees: { enabled: false, pinHash: '', failed: 0, lockedUntil: null, entries: [], expenses: [], clientFunds: [] },
+    nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1, caseUpdates: 1, fees: 1, feePayments: 1, deadlines: 1, procedures: 1, originals: 1, audit: 1, feeExpenses: 1, clientFunds: 1 },
   };
 }
 const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
@@ -549,6 +581,7 @@ function normalizeWs(raw) {
     name: str(c.name) || [str(c.firstName), str(c.lastName)].filter(Boolean).join(' '),
     firstName: str(c.firstName), lastName: str(c.lastName),
     phone: str(c.phone), cin: str(c.cin), address: str(c.address), notes: str(c.notes),
+    clientType: c.clientType === 'company' ? 'company' : 'person', ice: str(c.ice), email: str(c.email),
   }));
 
   const embeddedSessions = [];
@@ -563,11 +596,11 @@ function normalizeWs(raw) {
     // جلسات مضمنة في الملف القديم: تواريخ نصية ولا objects.
     for (const s of arr(c.sessions)) {
       if (typeof s === 'string') {
-        if (s) embeddedSessions.push({ id: alloc.sessions(), caseId: id, date: s, time: '', courtroom: '', result: '', done: false });
+        if (s) embeddedSessions.push({ id: alloc.sessions(), caseId: id, date: s, time: '', courtroom: '', result: '', done: false, postponeReason: '' });
       } else if (s && typeof s === 'object' && str(s.date)) {
         embeddedSessions.push({
           id: alloc.sessions(), caseId: id, date: str(s.date), time: str(s.time),
-          courtroom: str(s.courtroom), result: str(s.result), done: !!s.done,
+          courtroom: str(s.courtroom), result: str(s.result), done: !!s.done, postponeReason: str(s.postponeReason),
         });
       }
     }
@@ -602,7 +635,9 @@ function normalizeWs(raw) {
       })).filter((u) => u.action || u.nextSessionDate || u.note)
         .sort((a, b) => b.createdAt - a.createdAt),
       shareToken: /^[A-Za-z0-9_-]{32,}$/.test(str(c.shareToken)) ? str(c.shareToken) : '',
-      opponent: str(c.opponent),
+      opponent: str(c.opponent), opponentLawyer: str(c.opponentLawyer),
+      officeNumber: str(c.officeNumber), chamber: str(c.chamber), judge: str(c.judge),
+      stage: ['ابتدائي','استئناف','نقض','تنفيذ'].includes(c.stage) ? c.stage : 'ابتدائي',
       caseType: str(c.caseType) || 'مدني',
       status: ['open', 'judged', 'closed'].includes(c.status) ? c.status : 'open',
       // «انتهاء الملف»: الملف منتهي مؤرشف بلا حذف — ما يبانش في
@@ -616,7 +651,7 @@ function normalizeWs(raw) {
   ws.sessions = [
     ...arr(src.sessions).map((s) => ({
       id: idOf('sessions', s), caseId: intOrNull(s.caseId) || 0, date: str(s.date),
-      time: str(s.time), courtroom: str(s.courtroom), result: str(s.result), done: !!s.done,
+      time: str(s.time), courtroom: str(s.courtroom), result: str(s.result), done: !!s.done, postponeReason: str(s.postponeReason), postponeReason: str(s.postponeReason),
     })),
     ...embeddedSessions,
   ];
@@ -691,10 +726,66 @@ function normalizeWs(raw) {
       })).filter((pay) => pay.amount > 0),
     })).filter((e) => e.caseId > 0),
   };
+  const allocFeeExp = (() => { ws.nextIds.feeExpenses = Math.max((src.nextIds && intOrNull(src.nextIds.feeExpenses)) || 1, arr(srcFees.expenses).reduce((m,x)=>Math.max(m,intOrNull(x&&x.id)||0),0)+1); return () => ws.nextIds.feeExpenses++; })();
+  ws.fees.expenses = arr(srcFees.expenses).map((e) => ({
+    id: intOrNull(e && e.id) || allocFeeExp(), caseId: intOrNull(e && e.caseId) || 0,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(str(e && e.date)) ? str(e.date) : '',
+    kind: ['الرسوم','المفوض القضائي','الخبير','أخرى'].includes(e && e.kind) ? e.kind : 'أخرى',
+    amount: money(e && e.amount), note: str(e && e.note),
+  })).filter((e) => e.caseId > 0 && e.amount > 0);
+  const allocFund = (() => { ws.nextIds.clientFunds = Math.max((src.nextIds && intOrNull(src.nextIds.clientFunds)) || 1, arr(srcFees.clientFunds).reduce((m,x)=>Math.max(m,intOrNull(x&&x.id)||0),0)+1); return () => ws.nextIds.clientFunds++; })();
+  ws.fees.clientFunds = arr(srcFees.clientFunds).map((e) => ({
+    id: intOrNull(e && e.id) || allocFund(), caseId: intOrNull(e && e.caseId) || 0,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(str(e && e.date)) ? str(e.date) : '',
+    direction: (e && e.direction) === 'out' ? 'out' : 'in',
+    amount: money(e && e.amount), note: str(e && e.note),
+  })).filter((e) => e.caseId > 0 && e.amount > 0);
   ws.nextIds.fees = Math.max((src.nextIds && intOrNull(src.nextIds.fees)) || 1,
     ws.fees.entries.reduce((m, e) => Math.max(m, e.id), 0) + 1);
   ws.nextIds.feePayments = Math.max((src.nextIds && intOrNull(src.nextIds.feePayments)) || 1,
     ws.fees.entries.reduce((m, e) => Math.max(m, ...e.payments.map((pay) => pay.id), 0), 0) + 1);
+  const allocNew = (k, list) => {
+    ws.nextIds[k] = Math.max((src.nextIds && intOrNull(src.nextIds[k])) || 1,
+      list.reduce((m, x) => Math.max(m, intOrNull(x && x.id) || 0), 0) + 1);
+    return () => ws.nextIds[k]++;
+  };
+  const allocDeadline = allocNew('deadlines', arr(src.deadlines));
+  ws.deadlines = arr(src.deadlines).map((d) => ({
+    id: intOrNull(d && d.id) || allocDeadline(), caseId: intOrNull(d && d.caseId) || 0,
+    kind: ['استئناف','تعرض','نقض','تقادم','أخرى'].includes(d && d.kind) ? d.kind : 'أخرى',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(str(d && d.date)) ? str(d.date) : '',
+    note: str(d && d.note), confirmed: !!(d && d.confirmed),
+    done: !!(d && d.done), doneAt: toMs(d && d.doneAt), doneById: intOrNull(d && d.doneById),
+    createdById: intOrNull(d && d.createdById), createdAt: toMs(d && d.createdAt) || Date.now(),
+  })).filter((d) => d.caseId > 0 && d.date);
+  const allocProcedure = allocNew('procedures', arr(src.procedures));
+  ws.procedures = arr(src.procedures).map((d) => ({
+    id: intOrNull(d && d.id) || allocProcedure(), caseId: intOrNull(d && d.caseId) || 0,
+    kind: ['التبليغ','المفوض القضائي','الخبرة','التنفيذ','أخرى'].includes(d && d.kind) ? d.kind : 'أخرى',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(str(d && d.date)) ? str(d.date) : '',
+    status: ['كتتسنى','جارية','سالات'].includes(d && d.status) ? d.status : 'جارية',
+    note: str(d && d.note), createdById: intOrNull(d && d.createdById),
+    createdAt: toMs(d && d.createdAt) || Date.now(),
+  })).filter((d) => d.caseId > 0);
+  const allocOriginal = allocNew('originals', arr(src.originals));
+  ws.originals = arr(src.originals).map((d) => ({
+    id: intOrNull(d && d.id) || allocOriginal(), caseId: intOrNull(d && d.caseId),
+    clientId: intOrNull(d && d.clientId) || 0, title: str(d && d.title),
+    direction: (d && d.direction) === 'returned' ? 'returned' : 'received',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(str(d && d.date)) ? str(d.date) : '',
+    signature: str(d && d.signature).slice(0, 400000), note: str(d && d.note),
+    createdById: intOrNull(d && d.createdById), createdAt: toMs(d && d.createdAt) || Date.now(),
+  })).filter((d) => d.title);
+  const allocAudit = allocNew('audit', arr(src.audit));
+  ws.audit = arr(src.audit).map((d) => ({
+    id: intOrNull(d && d.id) || allocAudit(), actorId: intOrNull(d && d.actorId),
+    actorName: str(d && d.actorName), role: str(d && d.role),
+    action: str(d && d.action), entity: str(d && d.entity),
+    entityId: intOrNull(d && d.entityId), detail: str(d && d.detail).slice(0, 300),
+    at: toMs(d && d.at) || Date.now(),
+  })).slice(-2000);
+  ws.backups = arr(src.backups).filter((b) => b && typeof b === 'object' && str(b.date))
+    .map((b) => ({ date: str(b.date), at: toMs(b.at) || Date.now(), data: b.data || {} })).slice(-7);
   ws.savedDocuments = arr(src.savedDocuments).map((d) => ({
     id: idOf('savedDocuments', d),
     clientId: intOrNull(d.clientId), caseId: intOrNull(d.caseId),
@@ -737,8 +828,8 @@ const usernameField = (args) =>
   });
 function passwordField(args, key = 'password') {
   const v = args[key];
-  if (typeof v !== 'string' || v.length < 4) {
-    fail('كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل');
+  if (typeof v !== 'string' || v.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(v) || !/\d/.test(v)) {
+    fail('كلمة السر خاصها تكون قوية: 8 ديال الحروف على الأقل، فيهم حرف ورقم');
   }
   if (v.length > 64) fail('كلمة السر طويلة بزاف');
   return v;
@@ -901,6 +992,10 @@ function deleteClientFromWs(ws, id) {
   ws.sessions = ws.sessions.filter((s) => !caseIds.has(s.caseId));
   ws.documents = ws.documents.filter((d) => !caseIds.has(d.caseId));
   ws.tasks = ws.tasks.filter((t) => !caseIds.has(t.caseId));
+  ws.deadlines = (ws.deadlines || []).filter((d) => !caseIds.has(d.caseId));
+  ws.procedures = (ws.procedures || []).filter((d) => !caseIds.has(d.caseId));
+  ws.originals = (ws.originals || []).filter((d) => d.clientId !== id);
+  if (ws.fees) { ws.fees.expenses = (ws.fees.expenses || []).filter((e) => !caseIds.has(e.caseId)); ws.fees.clientFunds = (ws.fees.clientFunds || []).filter((e) => !caseIds.has(e.caseId)); }
   ws.files = ws.files.filter((f) => f.clientId !== id);
   ws.savedDocuments = ws.savedDocuments.filter((d) => d.clientId !== id);
   if (ws.fees) ws.fees.entries = ws.fees.entries.filter((e) => !caseIds.has(e.caseId));
@@ -912,12 +1007,44 @@ function deleteCaseFromWs(ws, id) {
   ws.sessions = ws.sessions.filter((s) => s.caseId !== id);
   ws.documents = ws.documents.filter((d) => d.caseId !== id);
   ws.tasks = ws.tasks.filter((t) => t.caseId !== id);
+  ws.deadlines = (ws.deadlines || []).filter((d) => d.caseId !== id);
+  ws.procedures = (ws.procedures || []).filter((d) => d.caseId !== id);
+  (ws.originals || []).forEach((d) => { if (d.caseId === id) d.caseId = null; });
+  if (ws.fees) { ws.fees.expenses = (ws.fees.expenses || []).filter((e) => e.caseId !== id); ws.fees.clientFunds = (ws.fees.clientFunds || []).filter((e) => e.caseId !== id); }
   // الملفات المصورة والوثائق المحفوظة كتبقى عند الموكّل بلا ملف.
   ws.files.forEach((f) => { if (f.caseId === id) f.caseId = null; });
   ws.savedDocuments.forEach((d) => { if (d.caseId === id) d.caseId = null; });
   if (ws.fees) ws.fees.entries = ws.fees.entries.filter((e) => e.caseId !== id);
   ws.cases = ws.cases.filter((c) => c.id !== id);
 }
+
+/* ---------- سجل التدقيق + نسخة احتياطية يومية ---------- */
+function audit(ws, account, office, action, entity, entityId, detail) {
+  if (!Array.isArray(ws.audit)) ws.audit = [];
+  ws.audit.push({
+    id: (ws.nextIds.audit = Math.max(ws.nextIds.audit || 1, 1), ws.nextIds.audit++),
+    actorId: account ? account.id : null, actorName: account ? account.name : '',
+    role: office ? office.myRole : '', action, entity,
+    entityId: entityId || null, detail: String(detail || '').slice(0, 300), at: Date.now(),
+  });
+  if (ws.audit.length > 2000) ws.audit = ws.audit.slice(-2000);
+}
+function dailyBackup(ws) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (!Array.isArray(ws.backups)) ws.backups = [];
+  if (ws.backups.some((b) => b.date === today)) return false;
+  const { backups, audit: _a, files, fees, ...rest } = ws;
+  ws.backups.push({ date: today, at: Date.now(), data: {
+    ...JSON.parse(JSON.stringify(rest)),
+    filesMeta: (files || []).map(({ dataBase64, ...f }) => f),
+    fees: { enabled: !!fees?.enabled, entries: fees?.entries || [],
+      expenses: fees?.expenses || [], clientFunds: fees?.clientFunds || [] },
+  } });
+  ws.backups = ws.backups.slice(-7);
+  return true;
+}
+const normName = (v) => String(v || '').trim().toLowerCase()
+  .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 
 /* ---------- الـactions (28 الأصلية + adminSetPaidUntil) ---------- */
 const actions = {
@@ -938,11 +1065,12 @@ const actions = {
     if (!account) {
       return {
         ...base, locked: true, clients: [], cases: [], sessions: [],
-        documents: [], tasks: [], files: [], savedDocuments: [],
+        documents: [], tasks: [], files: [], savedDocuments: [], deadlines: [], procedures: [], originals: [], audit: [], backups: [],
         feesEnabled: false, feesHasPin: false,
       };
     }
     const ws = await loadWs(office.ownerId);
+    if (dailyBackup(ws)) await store.saveWorkspace(office.ownerId, ws);
     const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     const byDateTime = (a, b) =>
       a.date < b.date ? -1 : a.date > b.date ? 1 : a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
@@ -964,6 +1092,11 @@ const actions = {
         createdAt: f.createdAt,
       })),
       savedDocuments: [...ws.savedDocuments].sort((a, b) => a.id - b.id),
+      deadlines: [...(ws.deadlines || [])].sort(byDateTime),
+      procedures: [...(ws.procedures || [])].sort((a, b) => a.id - b.id),
+      originals: [...(ws.originals || [])].sort((a, b) => b.id - a.id),
+      audit: office.isOwner ? [...(ws.audit || [])].slice(-300).reverse() : [],
+      backups: office.isOwner ? (ws.backups || []).map((b) => ({ date: b.date, at: b.at })) : [],
       // الأتعاب: غير علم التفعيل لمول المكتب؛ المبالغ ما كتخرجش من هنا أبداً.
       feesEnabled: office.isOwner ? !!ws.fees?.enabled : false,
       feesHasPin: office.isOwner ? !!ws.fees?.pinHash : false,
@@ -1086,6 +1219,9 @@ const actions = {
       fail('حسابك باقي كيتسنى موافقة المدير، ملي يوافق غادي تقدر تدخل');
     }
     if (account.status === 'disabled') fail('هاد الحساب موقف، هضر مع المدير');
+    if (account.totp_enabled && !checkTotp(account.totp_secret, args.totp)) {
+      fail('خاص كود التيليفون: دخل الكود ديال 6 أرقام من تطبيق المصادقة', 401);
+    }
     await store.updateAccount(account.id, {
       failed_attempts: 0, locked_until: null, last_login_at: Date.now(),
     });
@@ -1124,7 +1260,7 @@ const actions = {
       fees.failed = 0; fees.lockedUntil = null;
       await store.saveWorkspace(ownerId, ws);
     }
-    return { enabled: !!fees.enabled, entries: fees.entries };
+    return { enabled: !!fees.enabled, entries: fees.entries, expenses: fees.expenses || [], clientFunds: fees.clientFunds || [] };
   },
 
   async feesSetup(args, ctx) {
@@ -1173,7 +1309,7 @@ const actions = {
         entry = { id: ws.nextIds.fees++, caseId, agreed, payments: [] };
         ws.fees.entries.push(entry);
       } else entry.agreed = agreed;
-      return { ok: true, entries: ws.fees.entries };
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses || [], clientFunds: ws.fees.clientFunds || [] };
     });
   },
 
@@ -1201,7 +1337,7 @@ const actions = {
         amount: Math.round(amountRaw * 100) / 100, method, note,
       });
       entry.payments.sort((a, b) => (a.date < b.date ? -1 : 1));
-      return { ok: true, entries: ws.fees.entries };
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses || [], clientFunds: ws.fees.clientFunds || [] };
     });
   },
 
@@ -1215,7 +1351,7 @@ const actions = {
       const entry = ws.fees.entries.find((e) => e.id === entryId);
       if (!entry) fail('هاد الأتعاب ما كايناش');
       entry.payments = entry.payments.filter((pay) => pay.id !== paymentId);
-      return { ok: true, entries: ws.fees.entries };
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses || [], clientFunds: ws.fees.clientFunds || [] };
     });
   },
 
@@ -1226,7 +1362,7 @@ const actions = {
     return mutateWs(ownerId, (ws) => {
       if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
       ws.fees.entries = ws.fees.entries.filter((e) => e.id !== entryId);
-      return { ok: true, entries: ws.fees.entries };
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses || [], clientFunds: ws.fees.clientFunds || [] };
     });
   },
 
@@ -1338,25 +1474,31 @@ const actions = {
       cin: strField(args, 'cin', { max: 30, def: '' }),
       address: strField(args, 'address', { max: 200, def: '' }),
       notes: strField(args, 'notes', { max: 1000, def: '' }),
+      clientType: enumField(args, 'clientType', ['person', 'company'], 'person', 'نوع الموكّل ما صحيح'),
+      ice: strField(args, 'ice', { max: 30, def: '' }),
+      email: strField(args, 'email', { max: 120, def: '' }),
     };
-    const { ownerId } = await requireOffice(args, ctx);
+    const { account, office, ownerId } = await requireOffice(args, ctx);
     const composed = [values.firstName, values.lastName].filter(Boolean).join(' ').trim();
     values.name = composed || values.name;
     if (!values.name) fail('خاص اسم الموكّل');
     return mutateWs(ownerId, (ws) => {
-      if (id) { Object.assign(ownClient(ws, id), values); return { id }; }
+      if (id) { Object.assign(ownClient(ws, id), values);
+        audit(ws, account, office, 'بدل', 'موكّل', id, values.name); return { id }; }
       const newId = ws.nextIds.clients++;
       ws.clients.push({ id: newId, ...values });
+      audit(ws, account, office, 'زاد', 'موكّل', newId, values.name);
       return { id: newId };
     });
   },
 
   async deleteClient(args, ctx) {
     const id = idField(args, 'id');
-    const { ownerId } = await requireOffice(args, ctx);
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
     let caseIds = [];
     const result = await mutateWs(ownerId, (ws) => {
       caseIds = ws.cases.filter((c) => c.clientId === id).map((c) => c.id);
+      audit(ws, account, office, 'مسح', 'موكّل', id, ownClient(ws, id).name);
       deleteClientFromWs(ws, id);
       return { ok: true };
     });
@@ -1375,6 +1517,11 @@ const actions = {
       caseYear: strField(args, 'caseYear', { max: 4, def: '' }),
       court: strField(args, 'court', { max: 120, def: '' }),
       opponent: strField(args, 'opponent', { max: 120, def: '' }),
+      opponentLawyer: strField(args, 'opponentLawyer', { max: 120, def: '' }),
+      officeNumber: strField(args, 'officeNumber', { max: 40, def: '' }),
+      chamber: strField(args, 'chamber', { max: 80, def: '' }),
+      judge: strField(args, 'judge', { max: 120, def: '' }),
+      stage: enumField(args, 'stage', ['ابتدائي', 'استئناف', 'نقض', 'تنفيذ'], 'ابتدائي', 'مرحلة الملف ما صحيحة'),
       caseType: strField(args, 'caseType', { max: 40, def: 'مدني' }),
       status: enumField(args, 'status', ['open', 'judged', 'closed'], 'open', 'حالة الملف ما صحيحة'),
       notes: strField(args, 'notes', { max: 2000, def: '' }),
@@ -1391,17 +1538,21 @@ const actions = {
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       ownClient(ws, values.clientId);
-      if (id) { Object.assign(ownCase(ws, id), values); return { id }; }
+      if (id) { Object.assign(ownCase(ws, id), values);
+        audit(ws, account, office, 'بدل', 'ملف', id, values.subject); return { id }; }
       const newId = ws.nextIds.cases++;
       ws.cases.push({ id: newId, ...values, updates: [], shareToken: '', archived: false, archivedAt: null });
+      audit(ws, account, office, 'زاد', 'ملف', newId, values.subject);
       return { id: newId };
     });
   },
 
   async deleteCase(args, ctx) {
     const id = idField(args, 'id');
-    const { ownerId } = await requireOffice(args, ctx);
-    const result = await mutateWs(ownerId, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    const result = await mutateWs(ownerId, (ws) => {
+      audit(ws, account, office, 'مسح', 'ملف', id, ownCase(ws, id).subject);
+      deleteCaseFromWs(ws, id); return { ok: true }; });
     await store.deleteCaseShares(ownerId, [id]);
     return result;
   },
@@ -1412,9 +1563,10 @@ const actions = {
   async setCaseArchived(args, ctx) {
     const id = idField(args, 'id');
     const archived = boolField(args, 'archived');
-    const { ownerId } = await requireOffice(args, ctx);
+    const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       const c = ownCase(ws, id);
+      audit(ws, account, office, archived ? 'سد الملف (انتهاء)' : 'رجع الملف للنشيطة', 'ملف', id, c.subject);
       c.archived = archived;
       c.archivedAt = archived ? Date.now() : null;
       return { ok: true, archived };
@@ -1474,10 +1626,12 @@ const actions = {
       courtroom: strField(args, 'courtroom', { max: 60, def: '' }),
       result: strField(args, 'result', { max: 1000, def: '' }),
       done: boolField(args, 'done', false),
+      postponeReason: strField(args, 'postponeReason', { max: 500, def: '' }),
     };
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       ownCase(ws, values.caseId);
+      audit(ws, account, office, id ? 'بدل' : 'زاد', 'جلسة', id, values.date);
       if (id) {
         Object.assign(own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك'), values);
         return { id };
@@ -1635,7 +1789,7 @@ const actions = {
         clientId = ws.nextIds.clients++;
         ws.clients.push({
           id: clientId, name, firstName: p.newClientFirstName, lastName: p.newClientLastName,
-          phone: p.newClientPhone, cin: p.newClientCin, address: '', notes: '',
+          phone: p.newClientPhone, cin: p.newClientCin, address: '', notes: '', clientType: 'person', ice: '', email: '',
         });
       }
       let caseId = p.caseId;
@@ -1646,7 +1800,7 @@ const actions = {
         ws.cases.push({
           id: caseId, clientId, subject: p.newCaseSubject, caseNumber: '',
           caseSeq: '', caseCode: '', caseYear: '', updates: [], shareToken: '',
-          court: p.newCaseCourt, opponent: '', caseType: 'مدني', status: 'open', notes: '',
+          court: p.newCaseCourt, opponent: '', opponentLawyer: '', officeNumber: '', chamber: '', judge: '', stage: 'ابتدائي', caseType: 'مدني', status: 'open', notes: '', archived: false, archivedAt: null,
         });
       }
       const id = ws.nextIds.files++;
@@ -1734,9 +1888,292 @@ const actions = {
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك');
+      audit(ws, account, office, 'مسح', 'وثيقة محفوظة', id, '');
       ws.savedDocuments = ws.savedDocuments.filter((d) => d.id !== id);
       return { ok: true };
     });
+  },
+
+  /* ---------- تضارب المصالح ---------- */
+  async checkConflict(args, ctx) {
+    const name = normName(strField(args, 'name', { max: 120, def: '' }));
+    const cin = strField(args, 'cin', { max: 30, def: '' }).trim().toUpperCase();
+    const ice = strField(args, 'ice', { max: 30, def: '' }).trim();
+    const excludeClientId = idField(args, 'excludeClientId', { nullable: true });
+    const { ownerId } = await requireOffice(args, ctx);
+    const ws = await loadWs(ownerId);
+    const matches = [];
+    for (const c of ws.clients) {
+      if (excludeClientId && c.id === excludeClientId) continue;
+      const reasons = [];
+      if (name && normName(c.name) === name) reasons.push('نفس الاسم');
+      if (cin && String(c.cin || '').trim().toUpperCase() === cin) reasons.push('نفس البطاقة');
+      if (ice && String(c.ice || '').trim() === ice) reasons.push('نفس ICE');
+      if (reasons.length) matches.push({ clientId: c.id, name: c.name, reasons,
+        cases: ws.cases.filter((x) => x.clientId === c.id).length });
+    }
+    return { matches };
+  },
+
+  /* ---------- الآجال: المحامي يدخل ويأكد، التطبيق ما يحسبش ---------- */
+  async saveDeadline(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      caseId: idField(args, 'caseId'),
+      kind: enumField(args, 'kind', ['استئناف', 'تعرض', 'نقض', 'تقادم', 'أخرى'], 'استئناف', 'نوع الأجل ما صحيح'),
+      date: dateField(args),
+      note: strField(args, 'note', { max: 500, def: '' }),
+      confirmed: boolField(args, 'confirmed', false),
+    };
+    if (!values.confirmed) fail('خاص المحامي يأكد تاريخ الأجل بنفسو قبل ما يتسجل');
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      ownCase(ws, values.caseId);
+      if (id) {
+        const d = own(ws.deadlines, id, 'هاد الأجل ما كاينش');
+        Object.assign(d, values);
+        audit(ws, account, office, 'بدل', 'أجل', id, `${values.kind} ${values.date}`);
+        return { id };
+      }
+      const newId = ws.nextIds.deadlines++;
+      ws.deadlines.push({ id: newId, ...values, done: false, doneAt: null, doneById: null,
+        createdById: account.id, createdAt: Date.now() });
+      audit(ws, account, office, 'زاد', 'أجل', newId, `${values.kind} ${values.date}`);
+      return { id: newId };
+    });
+  },
+  async toggleDeadline(args, ctx) {
+    const id = idField(args, 'id');
+    const done = boolField(args, 'done');
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      const d = own(ws.deadlines, id, 'هاد الأجل ما كاينش');
+      d.done = done; d.doneAt = done ? Date.now() : null; d.doneById = done ? account.id : null;
+      audit(ws, account, office, done ? 'علم الأجل تدار' : 'رجع الأجل', 'أجل', id, `${d.kind} ${d.date}`);
+      return { ok: true };
+    });
+  },
+  async deleteDeadline(args, ctx) {
+    const id = idField(args, 'id');
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      own(ws.deadlines, id, 'هاد الأجل ما كاينش');
+      audit(ws, account, office, 'مسح', 'أجل', id, '');
+      ws.deadlines = ws.deadlines.filter((d) => d.id !== id);
+      return { ok: true };
+    });
+  },
+
+  /* ---------- الإجراءات ---------- */
+  async saveProcedure(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      caseId: idField(args, 'caseId'),
+      kind: enumField(args, 'kind', ['التبليغ', 'المفوض القضائي', 'الخبرة', 'التنفيذ', 'أخرى'], 'التبليغ', 'نوع الإجراء ما صحيح'),
+      date: strField(args, 'date', { max: 10, def: '' }),
+      status: enumField(args, 'status', ['كتتسنى', 'جارية', 'سالات'], 'جارية', 'حالة الإجراء ما صحيحة'),
+      note: strField(args, 'note', { max: 1000, def: '' }),
+    };
+    if (values.date && !/^\d{4}-\d{2}-\d{2}$/.test(values.date)) fail('خاص التاريخ يكون صحيح');
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      ownCase(ws, values.caseId);
+      if (id) { Object.assign(own(ws.procedures, id, 'هاد الإجراء ما كاينش'), values);
+        audit(ws, account, office, 'بدل', 'إجراء', id, values.kind); return { id }; }
+      const newId = ws.nextIds.procedures++;
+      ws.procedures.push({ id: newId, ...values, createdById: account.id, createdAt: Date.now() });
+      audit(ws, account, office, 'زاد', 'إجراء', newId, values.kind);
+      return { id: newId };
+    });
+  },
+  async deleteProcedure(args, ctx) {
+    const id = idField(args, 'id');
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      own(ws.procedures, id, 'هاد الإجراء ما كاينش');
+      audit(ws, account, office, 'مسح', 'إجراء', id, '');
+      ws.procedures = ws.procedures.filter((d) => d.id !== id);
+      return { ok: true };
+    });
+  },
+
+  /* ---------- الأصول: شنو خدينا / شنو رجعنا بالتوقيع ---------- */
+  async saveOriginal(args, ctx) {
+    const id = idField(args, 'id', { nullable: true });
+    const values = {
+      clientId: idField(args, 'clientId'),
+      caseId: idField(args, 'caseId', { nullable: true }),
+      title: strField(args, 'title', { min: 1, max: 200, minMsg: 'خاص اسم الأصل' }),
+      direction: enumField(args, 'direction', ['received', 'returned'], 'received', 'الاتجاه ما صحيح'),
+      date: dateField(args),
+      signature: typeof args.signature === 'string' ? args.signature.slice(0, 400000) : '',
+      note: strField(args, 'note', { max: 500, def: '' }),
+    };
+    if (values.signature && !values.signature.startsWith('data:image/')) fail('التوقيع ما صحيحش');
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      ownClient(ws, values.clientId);
+      if (values.caseId) ownCase(ws, values.caseId);
+      if (id) { Object.assign(own(ws.originals, id, 'هاد الأصل ما كاينش'), values);
+        audit(ws, account, office, 'بدل', 'أصل', id, values.title); return { id }; }
+      const newId = ws.nextIds.originals++;
+      ws.originals.push({ id: newId, ...values, createdById: account.id, createdAt: Date.now() });
+      audit(ws, account, office, values.direction === 'received' ? 'خدا أصل من الموكّل' : 'رجع أصل للموكّل',
+        'أصل', newId, values.title);
+      return { id: newId };
+    });
+  },
+  async deleteOriginal(args, ctx) {
+    const id = idField(args, 'id');
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      own(ws.originals, id, 'هاد الأصل ما كاينش');
+      audit(ws, account, office, 'مسح', 'أصل', id, '');
+      ws.originals = ws.originals.filter((d) => d.id !== id);
+      return { ok: true };
+    });
+  },
+
+  /* ---------- مصاريف الملف وفلوس الموكّل (داخل الأتعاب المقفولة) ---------- */
+  async feesAddExpense(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const date = dateField(args);
+    const amount = Number(String(args.amount ?? '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) fail('دخل مبلغ المصروف صحيح');
+    const kind = enumField(args, 'kind', ['الرسوم', 'المفوض القضائي', 'الخبير', 'أخرى'], 'الرسوم', 'نوع المصروف ما صحيح');
+    const note = strField(args, 'note', { max: 200, def: '' });
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ownCase(ws, caseId);
+      if (!Array.isArray(ws.fees.expenses)) ws.fees.expenses = [];
+      ws.fees.expenses.push({ id: ws.nextIds.feeExpenses++, caseId, date, kind,
+        amount: Math.round(amount * 100) / 100, note });
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses, clientFunds: ws.fees.clientFunds || [] };
+    });
+  },
+  async feesDeleteExpense(args, ctx) {
+    const id = idField(args, 'id');
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ws.fees.expenses = (ws.fees.expenses || []).filter((e) => e.id !== id);
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses, clientFunds: ws.fees.clientFunds || [] };
+    });
+  },
+  async feesAddClientFund(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const date = dateField(args);
+    const amount = Number(String(args.amount ?? '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) fail('دخل المبلغ صحيح');
+    const direction = enumField(args, 'direction', ['in', 'out'], 'in', 'الاتجاه ما صحيح');
+    const note = strField(args, 'note', { max: 200, def: '' });
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ownCase(ws, caseId);
+      if (!Array.isArray(ws.fees.clientFunds)) ws.fees.clientFunds = [];
+      ws.fees.clientFunds.push({ id: ws.nextIds.clientFunds++, caseId, date, direction,
+        amount: Math.round(amount * 100) / 100, note });
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses || [], clientFunds: ws.fees.clientFunds };
+    });
+  },
+  async feesDeleteClientFund(args, ctx) {
+    const id = idField(args, 'id');
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    return mutateWs(ownerId, (ws) => {
+      if (!ws.fees.enabled || !checkPass(pin, ws.fees.pinHash)) fail('رمز الأتعاب غالط', 401);
+      ws.fees.clientFunds = (ws.fees.clientFunds || []).filter((e) => e.id !== id);
+      return { ok: true, entries: ws.fees.entries, expenses: ws.fees.expenses || [], clientFunds: ws.fees.clientFunds };
+    });
+  },
+
+  /* ---------- الكود الثاني TOTP ---------- */
+  async totpSetup(args, ctx) {
+    const account = await requireAccount(args, ctx);
+    const password = typeof args.password === 'string' ? args.password : '';
+    if (!checkPass(password, account.password_hash)) fail('كلمة السر غالطة', 401);
+    const secret = base32Encode(crypto.randomBytes(20));
+    await store.updateAccount(account.id, { totp_secret: secret, totp_enabled: false });
+    return { secret, otpauth: `otpauth://totp/${encodeURIComponent('دليل المحامي')}:${encodeURIComponent(account.username)}?secret=${secret}&issuer=${encodeURIComponent('دليل المحامي والكتّاب')}` };
+  },
+  async totpConfirm(args, ctx) {
+    const account = await requireAccount(args, ctx);
+    if (!account.totp_secret) fail('بدا إعداد الكود الثاني أولا');
+    if (!checkTotp(account.totp_secret, args.code)) fail('الكود غالط، عاود من تطبيق المصادقة', 401);
+    await store.updateAccount(account.id, { totp_enabled: true });
+    return { ok: true };
+  },
+  async totpDisable(args, ctx) {
+    const account = await requireAccount(args, ctx);
+    const password = typeof args.password === 'string' ? args.password : '';
+    if (!checkPass(password, account.password_hash)) fail('كلمة السر غالطة', 401);
+    if (account.totp_enabled && !checkTotp(account.totp_secret, args.code)) {
+      fail('خاص كود التيليفون باش تحيد الكود الثاني', 401);
+    }
+    await store.updateAccount(account.id, { totp_secret: null, totp_enabled: false });
+    return { ok: true };
+  },
+
+  /* ---------- شاف: تسجيل فتح ملف/موكّل في التدقيق ---------- */
+  async auditView(args, ctx) {
+    const entity = strField(args, 'entity', { max: 40, def: 'ملف' });
+    const entityId = idField(args, 'entityId', { nullable: true });
+    const detail = strField(args, 'detail', { max: 200, def: '' });
+    const { account, office, ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      audit(ws, account, office, 'شاف', entity, entityId, detail);
+      return { ok: true };
+    });
+  },
+
+  /* ---------- تصدير/استرجاع/نسخ يومية ---------- */
+  async exportData(args, ctx) {
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    const ws = await loadWs(ownerId);
+    const pin = typeof args.pin === 'string' ? args.pin : '';
+    const includeFees = ws.fees.pinHash ? checkPass(pin, ws.fees.pinHash) : true;
+    const { fees, backups, ...rest } = ws;
+    return { exportedAt: Date.now(), office: office.ownerName,
+      data: { ...rest, fees: includeFees
+        ? { enabled: fees.enabled, entries: fees.entries, expenses: fees.expenses || [], clientFunds: fees.clientFunds || [] }
+        : { enabled: fees.enabled, entries: [], expenses: [], clientFunds: [], omitted: 'الأتعاب ما تصدّراتش بلا رمزها' } } };
+  },
+  async importData(args, ctx) {
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    const raw = args.data;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('ملف الاسترجاع ما صحيحش');
+    const current = await loadWs(ownerId);
+    const { ws } = normalizeWs({ ...raw, v: 2 });
+    // رمز الأتعاب الحالي كيبقى (ما كيتصدرش)؛ المبالغ المسترجعة كتدخل تحتو.
+    ws.fees.pinHash = current.fees.pinHash;
+    ws.fees.enabled = current.fees.enabled || ws.fees.enabled;
+    ws.audit = current.audit || [];
+    ws.backups = current.backups || [];
+    audit(ws, account, office, 'استرجع نسخة', 'بيانات المكتب', null, '');
+    await store.saveWorkspace(ownerId, ws);
+    return { ok: true };
+  },
+  async restoreDailyBackup(args, ctx) {
+    const date = strField(args, 'date', { max: 10, def: '' });
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    const current = await loadWs(ownerId);
+    const backup = (current.backups || []).find((b) => b.date === date);
+    if (!backup) fail('هاد النسخة اليومية ما كايناش');
+    const filesById = new Map((current.files || []).map((f) => [f.id, f]));
+    const restoredFiles = (backup.data.filesMeta || [])
+      .map((f) => filesById.get(f.id)).filter(Boolean);
+    const { ws } = normalizeWs({ ...backup.data, v: 2, files: restoredFiles,
+      fees: { ...backup.data.fees, pinHash: current.fees.pinHash, enabled: current.fees.enabled } });
+    ws.audit = current.audit || [];
+    ws.backups = current.backups || [];
+    audit(ws, account, office, 'استرجع نسخة يومية', 'بيانات المكتب', null, date);
+    await store.saveWorkspace(ownerId, ws);
+    return { ok: true };
   },
 };
 
@@ -1808,7 +2245,7 @@ function legacySyncCaseChildren(ws, caseId, body) {
     for (const date of body.sessions) {
       if (typeof date === 'string' && date) {
         ws.sessions.push({
-          id: ws.nextIds.sessions++, caseId, date, time: '', courtroom: '', result: '', done: false,
+          id: ws.nextIds.sessions++, caseId, date, time: '', courtroom: '', result: '', done: false, postponeReason: '',
         });
       }
     }
