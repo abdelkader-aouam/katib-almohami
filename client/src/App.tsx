@@ -6011,6 +6011,7 @@ function LoginScreen({
   const [inviteCode, setInviteCode] = useState("");
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
+  const [totp, setTotp] = useState("");
 
   const login = useMutation({
     mutationFn: () => api.login({ username, password, totp }),
