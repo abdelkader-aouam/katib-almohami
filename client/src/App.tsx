@@ -5276,7 +5276,8 @@ function AuthShell({
     <div dir="rtl" lang="ar" className="min-h-screen bg-[var(--bg)]">
       <SafeAreaTopScrim backgroundColor="#061e44" />
       <div className="dalil-auth-top relative overflow-hidden px-5 pb-16 pt-safe text-center text-white">
-        <div className="dalil-title-row relative mx-auto mt-8 w-full max-w-2xl">
+        <img src="/logo-baron-law.png" alt="" aria-hidden="true" draggable={false} className="dalil-brand-logo" />
+        <div className="dalil-title-row relative mx-auto mt-4 w-full max-w-2xl">
           <ScalesImg className="dalil-scales-auth dalil-scales-side-start" />
           <p className="text-2xl font-extrabold">دليل المحامي والكتّاب</p>
           <ScalesImg flip className="dalil-scales-auth dalil-scales-side-end" />

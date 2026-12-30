@@ -165,6 +165,19 @@ body {
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
 }
 .dalil-scales-flip { transform: scaleX(-1); }
+/* لوغو البراند (B ذهبية بالتاج والميزان والكتاب) في شاشة الدخول،
+   والميزانان يبقيان على جانبي العنوان كما هما */
+.dalil-brand-logo {
+  display: block;
+  width: 7rem;
+  height: 7rem;
+  margin: 1.75rem auto 0;
+  border-radius: 1.75rem;
+  border: 2px solid var(--brass-bright);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  user-select: none;
+}
 .dalil-scales-header { width: 2.3rem; }
 .dalil-scales-auth { width: 3.2rem; }
 @media (max-width: 380px) {
