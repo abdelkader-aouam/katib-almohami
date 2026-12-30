@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "2.0",
+  "versionCode": 12,
+  "versionName": "2.1",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "تنبيهات الجلسات: التيليفون يفكرك نهار قبل الجلسة وصباحها"
+  "notes": "الأتعاب خاصة بالمحامي وحدو، مقفولة برمز خاص بيها في الإعدادات"
 }
