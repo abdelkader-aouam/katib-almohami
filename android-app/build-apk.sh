@@ -28,10 +28,10 @@ mkdir -p build/dex
 "$BT/aapt2" link -o build/base.apk -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 10 --version-name 1.9 \
+  --version-code 11 --version-name 2.0 \
   build/res.zip
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d build/classes \
-  src/com/dalilalmohami/app/MainActivity.java
+  $(find src -name "*.java")
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output build/dex \
   $(find build/classes -name '*.class')
 cd build && cp base.apk unsigned.apk && zip -q unsigned.apk -j dex/classes.dex && cd ..

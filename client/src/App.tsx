@@ -183,6 +183,9 @@ interface DalilBridge {
   fetchMahakim: (caseId: number, seq: string, code: string, year: string, full: string) => void;
   appVersionCode?: () => number;
   checkUpdate?: () => void;
+  scheduleReminders?: (json: string) => void;
+  notificationStatus?: () => string;
+  requestNotificationPermission?: () => void;
 }
 function rawDalilBridge(): DalilBridge | null {
   const b = (window as unknown as { DalilApp?: DalilBridge }).DalilApp;
@@ -214,6 +217,101 @@ function openMahakimHome() {
 function clientShareUrl(c: CaseRow): string {
   return `${window.location.origin}/c/${c.shareToken}`;
 }
+/* ---------- تنبيهات الجلسات + جلسات الشهر ---------- */
+interface ReminderSettings {
+  enabled: boolean;
+  dayBefore: boolean;
+  dayBeforeHour: number;
+  morning: boolean;
+  morningHour: number;
+}
+const REMINDER_DEFAULTS: ReminderSettings = {
+  enabled: true, dayBefore: true, dayBeforeHour: 18, morning: true, morningHour: 7,
+};
+function loadReminderSettings(): ReminderSettings {
+  try {
+    const raw = localStorage.getItem("dalil-reminders");
+    if (raw) return { ...REMINDER_DEFAULTS, ...JSON.parse(raw) };
+  } catch { /* الإعدادات الافتراضية */ }
+  return { ...REMINDER_DEFAULTS };
+}
+function saveReminderSettings(st: ReminderSettings) {
+  try { localStorage.setItem("dalil-reminders", JSON.stringify(st)); } catch { /* */ }
+}
+function sessionLine(data: Data, s: Session): { title: string; body: string } {
+  const c = data.cases.find((x) => x.id === s.caseId);
+  const client = c ? data.clients.find((x) => x.id === c.clientId)?.name : "";
+  const title = [client, c?.subject].filter(Boolean).join(" — ") || "جلسة في المحكمة";
+  const parts = [
+    fmtDay.format(parseKey(s.date)),
+    s.time ? `الساعة ${s.time}` : "",
+    c?.court ?? "",
+    s.courtroom ? `القاعة ${s.courtroom}` : "",
+    c && fullCaseNumber(c) ? `الملف ${fullCaseNumber(c)}` : "",
+  ].filter(Boolean);
+  return { title, body: parts.join(" · ") };
+}
+/** كيصيفط الجلسات الجاية (90 نهار) لابليكاسيو الهاتف باش تجدول
+    التنبيهات محلياً: نهار قبل الجلسة وصباحها. في المتصفح ما كيوقع والو. */
+function syncReminders(data: Data | null, settings?: ReminderSettings) {
+  const b = rawDalilBridge();
+  if (!b || typeof b.scheduleReminders !== "function") return;
+  const st = settings ?? loadReminderSettings();
+  const today = toKey(new Date());
+  const limit = addDaysKey(today, 90);
+  const items = !data || data.locked || !st.enabled ? [] : data.sessions
+    .filter((s) => !s.done && s.date >= today && s.date <= limit)
+    .map((s) => ({ id: s.id, date: s.date, time: s.time || "", ...sessionLine(data, s) }));
+  try {
+    b.scheduleReminders(JSON.stringify({ ...st, items }));
+  } catch { /* التنبيهات ماشي شرط باش تخدم الابليكاسيو */ }
+}
+function monthSessions(data: Data, y: number, m: number): Session[] {
+  const prefix = `${y}-${pad(m + 1)}-`;
+  return data.sessions
+    .filter((s) => s.date.startsWith(prefix))
+    .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+}
+function escHtml(t: string): string {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function monthSessionsHtml(data: Data, y: number, m: number): string {
+  const list = monthSessions(data, y, m);
+  const monthName = fmtMonth.format(new Date(y, m, 1));
+  const rows = list.map((s) => {
+    const c = data.cases.find((x) => x.id === s.caseId);
+    const client = c ? data.clients.find((x) => x.id === c.clientId)?.name ?? "" : "";
+    return `<tr><td>${escHtml(fmtDayShort.format(parseKey(s.date)))}</td>`
+      + `<td>${escHtml(s.time || "—")}</td><td>${escHtml(client)}</td>`
+      + `<td>${escHtml(c?.subject ?? "")}</td><td>${escHtml(c?.court ?? "")}</td>`
+      + `<td>${escHtml(s.courtroom || "—")}</td>`
+      + `<td dir="ltr">${escHtml(c ? fullCaseNumber(c) : "")}</td>`
+      + `<td>${s.done ? "دازت" : ""}</td></tr>`;
+  }).join("");
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">`
+    + `<title>جلسات ${escHtml(monthName)}</title><style>`
+    + `@page{size:A4 landscape;margin:12mm}body{font-family:sans-serif;color:#1b3a5c}`
+    + `h1{text-align:center;font-size:22px}table{width:100%;border-collapse:collapse;font-size:14px}`
+    + `th,td{border:1px solid #999;padding:6px;text-align:right}th{background:#1b3a5c;color:#fff}`
+    + `</style></head><body><h1>جلسات شهر ${escHtml(monthName)} — دليل المحامي والكتّاب</h1>`
+    + (list.length
+      ? `<table><thead><tr><th>التاريخ</th><th>الساعة</th><th>الموكّل</th><th>القضية</th>`
+        + `<th>المحكمة</th><th>القاعة</th><th>رقم الملف</th><th></th></tr></thead>`
+        + `<tbody>${rows}</tbody></table>`
+      : `<p style="text-align:center">ما كاينة حتى جلسة مرتبة هاد الشهر.</p>`)
+    + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
+}
+function monthSessionsText(data: Data, y: number, m: number): string {
+  const list = monthSessions(data, y, m);
+  const monthName = fmtMonth.format(new Date(y, m, 1));
+  const lines = list.map((s) => {
+    const { title, body } = sessionLine(data, s);
+    return `⚖️ ${title}\n${body}${s.done ? " (دازت)" : ""}`;
+  });
+  return `جلسات شهر ${monthName} (${list.length})\n\n`
+    + (lines.join("\n\n") || "ما كاينة حتى جلسة مرتبة هاد الشهر.");
+}
+
 
 const DOC_LABEL: Record<Doc["status"], string> = {
   missing: "ناقصة",
@@ -1695,6 +1793,36 @@ function PlanningView({ vp }: { vp: VP }) {
           </button>
         ))}
       </div>
+
+      <div className="mt-4 flex gap-2">
+        <button
+          type="button"
+          className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-lg font-bold text-[var(--text)]"
+          onClick={async () => {
+            try {
+              await shareOrDownloadHtml(
+                `جلسات-${cursor.y}-${pad(cursor.m + 1)}.html`,
+                monthSessionsHtml(vp.data, cursor.y, cursor.m),
+              );
+            } catch { /* المستخدم لغى المشاركة */ }
+          }}
+        >
+          <Icon d={I.printer} size={22} /> جلسات الشهر PDF
+        </button>
+        <button
+          type="button"
+          className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#1faa55] text-lg font-bold text-white"
+          onClick={() => {
+            const text = monthSessionsText(vp.data, cursor.y, cursor.m);
+            window.location.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+          }}
+        >
+          صيفط في واتساب
+        </button>
+      </div>
+      <p className="mt-2 text-base text-[var(--dim)]">
+        «جلسات الشهر PDF» كيصايب ورقة بجلسات الشهر المعروض: افتحها واطبعها ولا حفظها PDF، وواتساب كيصيفط نفس الجلسات كنص.
+      </p>
 
       <div className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
         <div className="flex items-center justify-between px-1 pb-2">
@@ -5163,7 +5291,9 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "أضف مهمة من زر «أضف مهمة»: العنوان والتاريخ والساعة والمكان، ويمكن ربطها بملف.",
       "عند إتمام مهمة اضغط «انتهيت» فتُعلَّم منجزة.",
       "تبويب «التخطيط» يعرض تقويم الشهر كاملًا؛ اضغط أي يوم لرؤية جلساته ومهامه.",
-      "الجلسات المقبلة المستخرجة من «جديد الملف» تظهر في الصفحة الرئيسية قبل موعدها بأسبوع."
+      "الجلسات المقبلة المستخرجة من «جديد الملف» تظهر في الصفحة الرئيسية قبل موعدها بأسبوع.",
+      "في ابليكاسيو الهاتف، التيليفون يفكّرك قبل الجلسة: تنبيه في اليوم السابق وتنبيه صباح الجلسة، وتضبط أوقاتهما من «الإعدادات» ثم «تنبيهات الجلسات» (يلزم السماح بالإشعارات).",
+      "من «التخطيط»: زر «جلسات الشهر PDF» يجهّز ورقة بجلسات الشهر للطباعة أو الحفظ PDF، وزر «صيفط في واتساب» يرسلها نصًّا عبر واتساب."
     ]
   },
   {
@@ -6115,6 +6245,90 @@ function ChangePasswordCard({ token }: { token: string }) {
 }
 
 
+
+/** إعدادات تنبيهات الجلسات: خدامة في ابليكاسيو الهاتف، التنبيه
+ *  كيوصل نهار قبل الجلسة وصباحها حتى إلا ما فتحتيش الابليكاسيو. */
+function RemindersCard({ data }: { data: Data }) {
+  const [st, setSt] = useState<ReminderSettings>(() => loadReminderSettings());
+  const bridge = rawDalilBridge();
+  const inApp = Boolean(bridge && typeof bridge.scheduleReminders === "function");
+  const [perm, setPerm] = useState<string>(() => {
+    try { return bridge?.notificationStatus?.() ?? ""; } catch { return ""; }
+  });
+  const update = (next: ReminderSettings) => {
+    setSt(next);
+    saveReminderSettings(next);
+    syncReminders(data, next);
+  };
+  const hourOptions = Array.from({ length: 24 }, (_, h) => h);
+  const toggleCls = (on: boolean) =>
+    `min-h-12 flex-1 rounded-xl px-3 py-2 text-base font-bold ${on
+      ? "bg-[var(--accent)] text-[var(--on-accent)]"
+      : "text-[var(--dim)]"}`;
+  return (
+    <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+      <h2 className="text-xl font-bold text-[var(--text)]">تنبيهات الجلسات 🔔</h2>
+      <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
+        التيليفون يفكرك قبل الجلسة: تنبيه نهار قبلها وتنبيه صباحها،
+        حتى إلا نسيتي وما فتحتيش الابليكاسيو.
+      </p>
+      {!inApp && (
+        <p className="mt-2 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-bold text-[var(--text)]">
+          التنبيهات خدامة في ابليكاسيو الهاتف (النسخة 2.0 ولا أجدد)، ماشي في المتصفح.
+        </p>
+      )}
+      {inApp && perm === "denied" && (
+        <button
+          type="button"
+          className="mt-2 block w-full rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-bold text-[var(--text)]"
+          onClick={() => {
+            try { bridge?.requestNotificationPermission?.(); } catch { /* */ }
+            window.setTimeout(() => {
+              try { setPerm(bridge?.notificationStatus?.() ?? ""); } catch { /* */ }
+            }, 1500);
+          }}
+        >
+          الإشعارات مسدودة على الابليكاسيو — برك هنا وسمح بيها باش يوصلوك التنبيهات
+        </button>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-1" role="group" aria-label="تنبيهات الجلسات">
+        <button type="button" aria-pressed={st.enabled} className={toggleCls(st.enabled)}
+          onClick={() => update({ ...st, enabled: true })}>خدامة</button>
+        <button type="button" aria-pressed={!st.enabled} className={toggleCls(!st.enabled)}
+          onClick={() => update({ ...st, enabled: false })}>مسدودة</button>
+      </div>
+      {st.enabled && (
+        <div className="mt-4 flex flex-col gap-3 text-base text-[var(--text)]">
+          <label className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <input type="checkbox" className="h-6 w-6" checked={st.dayBefore}
+                onChange={(e) => update({ ...st, dayBefore: e.target.checked })} />
+              نهار قبل الجلسة مع
+            </span>
+            <select aria-label="ساعة تنبيه نهار قبل" className="min-h-12 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3 font-bold"
+              value={st.dayBeforeHour} disabled={!st.dayBefore}
+              onChange={(e) => update({ ...st, dayBeforeHour: Number(e.target.value) })}>
+              {hourOptions.map((h) => <option key={h} value={h}>{pad(h)}:00</option>)}
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <input type="checkbox" className="h-6 w-6" checked={st.morning}
+                onChange={(e) => update({ ...st, morning: e.target.checked })} />
+              صباح الجلسة مع
+            </span>
+            <select aria-label="ساعة تنبيه الصباح" className="min-h-12 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3 font-bold"
+              value={st.morningHour} disabled={!st.morning}
+              onChange={(e) => update({ ...st, morningHour: Number(e.target.value) })}>
+              {hourOptions.map((h) => <option key={h} value={h}>{pad(h)}:00</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** صفحة «الإعدادات»: كتجمع كل ما ماشي خدمة يومية (وضع الاستعمال،
  *  كلمة السر، الفريق، الحسابات للمدير، الدليل، الشروط، الخروج)
  *  باش الصفحة الرئيسية والهيدر يبقى عندهم شانهم وغير الخدمة
@@ -6290,6 +6504,8 @@ function SettingsPage({
               : "وضع مشاهدة اختيار: شوف شنو عندك اليوم، وملي تسالي شي مهمة برك على «ساليت»."}
           </p>
         </section>
+
+        <RemindersCard data={data} />
 
         <div className="mt-5 flex flex-col gap-3">
           {rows.map((r) => (
@@ -6523,6 +6739,15 @@ export function App() {
     // saveToken is stable enough for this sync; token/query drive it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.data, query.isPlaceholderData, token]);
+  // تنبيهات الجلسات: كل ما تبدلات البيانات كنعاودو جدولة التنبيهات
+  // في ابليكاسيو الهاتف (نهار قبل الجلسة وصباحها)
+  const sessionsSig = query.data && !query.data.locked
+    ? query.data.sessions.map((x) => `${x.id}:${x.date}:${x.time}:${x.done}`).join("|")
+    : "";
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData) syncReminders(query.data);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionsSig, query.isPlaceholderData]);
   const invalidate = useInvalidate();
   const toggle = useMutation({
     mutationFn: (t: Task) => api.toggleTask({ id: t.id, done: !t.done, token }),
@@ -6533,13 +6758,14 @@ export function App() {
   const logout = useMutation({
     mutationFn: () => api.logout({ token }),
     onSuccess: () => {
+      syncReminders(null);
       setShowAdmin(false);
       setShowSettings(false);
       setOpenCaseId(null);
       setOpenClientId(null);
       saveToken("");
     },
-    onError: () => saveToken(""),
+    onError: () => { syncReminders(null); saveToken(""); },
   });
 
   const switchMode = (m: Mode) => {
