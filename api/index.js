@@ -605,6 +605,10 @@ function normalizeWs(raw) {
       opponent: str(c.opponent),
       caseType: str(c.caseType) || 'مدني',
       status: ['open', 'judged', 'closed'].includes(c.status) ? c.status : 'open',
+      // «انتهاء الملف»: الملف منتهي مؤرشف بلا حذف — ما يبانش في
+      // النشيطة/الجلسات/التنبيهات، ويرجع بضغطة. البيانات كاملة كتبقى.
+      archived: !!c.archived,
+      archivedAt: c.archived ? (toMs(c.archivedAt) || null) : null,
       notes: str(c.notes),
     };
   });
@@ -1389,7 +1393,7 @@ const actions = {
       ownClient(ws, values.clientId);
       if (id) { Object.assign(ownCase(ws, id), values); return { id }; }
       const newId = ws.nextIds.cases++;
-      ws.cases.push({ id: newId, ...values, updates: [], shareToken: '' });
+      ws.cases.push({ id: newId, ...values, updates: [], shareToken: '', archived: false, archivedAt: null });
       return { id: newId };
     });
   },
@@ -1400,6 +1404,21 @@ const actions = {
     const result = await mutateWs(ownerId, (ws) => { deleteCaseFromWs(ws, id); return { ok: true }; });
     await store.deleteCaseShares(ownerId, [id]);
     return result;
+  },
+
+  // «انتهاء الملف» / «رجعو للنشيطة»: أرشفة على مستوى الملف
+  // بضغطة وحدة، بلا حذف أي بيانات/وثائق/أتعاب. الموكّل يبقى ظاهر
+  // بملفاتو النشيطة الأخرى.
+  async setCaseArchived(args, ctx) {
+    const id = idField(args, 'id');
+    const archived = boolField(args, 'archived');
+    const { ownerId } = await requireOffice(args, ctx);
+    return mutateWs(ownerId, (ws) => {
+      const c = ownCase(ws, id);
+      c.archived = archived;
+      c.archivedAt = archived ? Date.now() : null;
+      return { ok: true, archived };
+    });
   },
 
   // سجل «جديد الملف»: آخر إجراء من mahakim.ma + الجلسة الجاية.
@@ -1990,7 +2009,7 @@ async function handleLegacy(req, res, p) {
             caseNumber: str(b.number), ...parseCaseNumberParts(str(b.number)),
             updates: [], shareToken: '',
             court, opponent: '', caseType: 'مدني',
-            status: 'open', notes: str(b.notes),
+            status: 'open', archived: false, archivedAt: null, notes: str(b.notes),
           });
           legacySyncCaseChildren(ws, newId, b);
           return { ok: true, id: newId };

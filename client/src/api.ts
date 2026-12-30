@@ -51,6 +51,8 @@ export interface CaseRow {
   opponent: string;
   caseType: string;
   status: "open" | "judged" | "closed";
+  archived: boolean;
+  archivedAt: number | null;
   notes: string;
 }
 
@@ -178,6 +180,7 @@ interface ActionResponses {
   deleteClient: { ok: true };
   saveCase: { id: number };
   deleteCase: { ok: true };
+  setCaseArchived: { ok: true; archived: boolean };
   addCaseUpdate: { id: number };
   deleteCaseUpdate: { ok: true };
   setCaseShare: { ok: true; token: string };

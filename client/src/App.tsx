@@ -55,6 +55,30 @@ function visibleTasks(data: Data): Task[] {
   if (!office || office.isOwner || !data.account) return data.tasks;
   return data.tasks.filter((t) => !t.assigneeId || t.assigneeId === data.account!.id);
 }
+/* ---------- «انتهاء الملف»: أرشفة الملف ----------
+   الملف المنتهي المؤرشف ما يبانش في الملفات النشيطة ولا
+   جلسات اليوم/التخطيط ولا التنبيهات ولا جلسات الشهر PDF/واتساب،
+   وبلا حذف أي بيانات/وثائق/أتعاب. الموكّل يبقى ظاهر بملفاتو
+   النشيطة الأخرى؛ إلا سالينا مع ملفاتو كاملين كيمشي لقسم
+   «موكّلين ملفاتهم منتهية». هادا ماشي «أرشيف الموكّلين» (الوثائق
+   المصورة) — داك بوحدو. */
+const activeCases = (data: Data): CaseRow[] => data.cases.filter((c) => !c.archived);
+const archivedCases = (data: Data): CaseRow[] => data.cases.filter((c) => c.archived);
+function archivedCaseIds(data: Data): Set<number> {
+  return new Set(data.cases.filter((c) => c.archived).map((c) => c.id));
+}
+/** جلسات الملفات النشيطة فقط (بلا جلسات الملفات المنتهية). */
+function activeSessions(data: Data): Session[] {
+  const ids = archivedCaseIds(data);
+  return data.sessions.filter((x) => !ids.has(x.caseId));
+}
+/** موكّل ملفاتو منتهية: عندو ملفات وكلهم مؤرشفين. اللي ما عندو حتى
+    ملف باقي نشيط (يالاه تزاد). */
+function clientFinished(data: Data, clientId: number): boolean {
+  const mine = data.cases.filter((c) => c.clientId === clientId);
+  return mine.length > 0 && mine.every((c) => c.archived);
+}
+
 type Tab = "today" | "planning" | "cases" | "clients" | "archive" | "docs" | "tasks";
 
 type Sheet =
@@ -259,7 +283,7 @@ function syncReminders(data: Data | null, settings?: ReminderSettings) {
   const st = settings ?? loadReminderSettings();
   const today = toKey(new Date());
   const limit = addDaysKey(today, 90);
-  const items = !data || data.locked || !st.enabled ? [] : data.sessions
+  const items = !data || data.locked || !st.enabled ? [] : activeSessions(data)
     .filter((s) => !s.done && s.date >= today && s.date <= limit)
     .map((s) => ({ id: s.id, date: s.date, time: s.time || "", ...sessionLine(data, s) }));
   try {
@@ -268,7 +292,7 @@ function syncReminders(data: Data | null, settings?: ReminderSettings) {
 }
 function monthSessions(data: Data, y: number, m: number): Session[] {
   const prefix = `${y}-${pad(m + 1)}-`;
-  return data.sessions
+  return activeSessions(data)
     .filter((s) => s.date.startsWith(prefix))
     .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
 }
@@ -1418,8 +1442,11 @@ function maps(data: Data) {
 
 function AgendaDay({ vp, date, emptyText }: { vp: VP; date: string; emptyText: string }) {
   const { clientById, caseById } = maps(vp.data);
-  const sessions = vp.data.sessions.filter((s) => s.date === date);
-  const tasks = visibleTasks(vp.data).filter((t) => t.date === date);
+  const archivedIds = archivedCaseIds(vp.data);
+  const sessions = activeSessions(vp.data).filter((s) => s.date === date);
+  const tasks = visibleTasks(vp.data).filter(
+    (t) => t.date === date && !(t.caseId && archivedIds.has(t.caseId)),
+  );
   if (sessions.length === 0 && tasks.length === 0) {
     return (
       <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
@@ -1499,16 +1526,21 @@ function ViewModeNotice({ vp }: { vp: VP }) {
 /* ---------- Today ---------- */
 function TodayView({ vp }: { vp: VP }) {
   const { clientById, caseById } = maps(vp.data);
-  const myTasks = visibleTasks(vp.data);
-  const overdue = myTasks.filter((t) => !t.done && t.date < vp.today);
-  const todaySessions = vp.data.sessions.filter((s) => s.date === vp.today);
-  const todayTasks = myTasks.filter((t) => t.date === vp.today);
-  const missingDocs = vp.data.documents.filter((d) => d.status === "missing");
-  const upcomingUpdates = vp.data.cases
+  const archivedIds = archivedCaseIds(vp.data);
+  const liveTasks = visibleTasks(vp.data).filter(
+    (t) => !(t.caseId && archivedIds.has(t.caseId)),
+  );
+  const overdue = liveTasks.filter((t) => !t.done && t.date < vp.today);
+  const todaySessions = activeSessions(vp.data).filter((s) => s.date === vp.today);
+  const todayTasks = liveTasks.filter((t) => t.date === vp.today);
+  const missingDocs = vp.data.documents.filter(
+    (d) => d.status === "missing" && !archivedIds.has(d.caseId),
+  );
+  const upcomingUpdates = activeCases(vp.data)
     .map((c) => ({ c, u: latestUpdate(c) }))
     .filter((x) => x.u?.nextSessionDate && x.u.nextSessionDate >= vp.today && x.u.nextSessionDate <= addDaysKey(vp.today, 7))
     .sort((a, b) => (a.u!.nextSessionDate).localeCompare(b.u!.nextSessionDate));
-  const emptyAll = vp.data.cases.length === 0 && vp.data.tasks.length === 0;
+  const emptyAll = activeCases(vp.data).length === 0 && liveTasks.length === 0;
 
   return (
     <div>
@@ -1734,12 +1766,14 @@ function PlanningView({ vp }: { vp: VP }) {
 
   const sessionsByDate = useMemo(() => {
     const m = new Map<string, number>();
-    for (const s of vp.data.sessions) m.set(s.date, (m.get(s.date) ?? 0) + 1);
+    for (const s of activeSessions(vp.data)) m.set(s.date, (m.get(s.date) ?? 0) + 1);
     return m;
-  }, [vp.data.sessions]);
+  }, [vp.data]);
   const tasksByDate = useMemo(() => {
     const m = new Map<string, { open: number; overdue: boolean }>();
+    const archivedIds = archivedCaseIds(vp.data);
     for (const t of visibleTasks(vp.data)) {
+      if (t.caseId && archivedIds.has(t.caseId)) continue;
       const cur = m.get(t.date) ?? { open: 0, overdue: false };
       if (!t.done) {
         cur.open += 1;
@@ -1950,16 +1984,48 @@ function nextSession(data: Data, caseId: number, today: string): Session | undef
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
 }
 
+/** زر «انتهاء الملف» بضغطة وحدة: الملف يمشي للأرشيف (ملفات منتهية)
+    بلا حذف، ويرجع للنشيطة بضغطة أخرى من نفس الزر. */
+function ArchiveCaseButton({ vp, caseRow, wide = false }: { vp: VP; caseRow: CaseRow; wide?: boolean }) {
+  const invalidate = useInvalidate();
+  const toggle = useMutation({
+    mutationFn: () =>
+      api.setCaseArchived({ token: vp.token, id: caseRow.id, archived: !caseRow.archived }),
+    onSuccess: invalidate,
+    onError: () => {},
+  });
+  if (!vp.arrange) return null;
+  const label = caseRow.archived ? "رجعو للنشيطة" : "انتهاء الملف";
+  return (
+    <button
+      type="button"
+      disabled={toggle.isPending}
+      onClick={() => toggle.mutate()}
+      aria-label={`${label}: ${caseRow.subject}`}
+      title={caseRow.archived ? "رجع هاد الملف للملفات النشيطة" : "سالينا مع هاد الملف؟ صيفطو للأرشيف بلا حذف"}
+      className={
+        wide
+          ? "flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full border-2 border-[var(--gold-line)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)] disabled:opacity-50"
+          : "flex w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] px-1 py-2 text-sm font-bold text-[var(--dim)] disabled:opacity-50"
+      }
+    >
+      <Icon d={caseRow.archived ? I.back : I.archive} size={wide ? 20 : 24} />
+      {label}
+    </button>
+  );
+}
+
 function CaseCard({ vp, caseRow }: { vp: VP; caseRow: CaseRow }) {
   const { clientById } = maps(vp.data);
   const client = clientById.get(caseRow.clientId);
   const next = nextSession(vp.data, caseRow.id, vp.today);
   const missing = vp.data.documents.filter((d) => d.caseId === caseRow.id && d.status === "missing").length;
   return (
+    <div className="flex items-stretch gap-2">
     <button
       type="button"
       onClick={() => vp.openCase(caseRow.id)}
-      className="w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-start"
+      className="min-w-0 flex-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-start"
     >
       <span className="flex items-start justify-between gap-3">
         <span className="min-w-0">
@@ -1982,20 +2048,23 @@ function CaseCard({ vp, caseRow }: { vp: VP; caseRow: CaseRow }) {
         {caseRow.opponent && <span>ضد: {caseRow.opponent}</span>}
       </span>
       <span className="mt-3 flex flex-wrap gap-2">
-        {next ? (
+        {next && !caseRow.archived ? (
           <Badge tone="brass">
             الجلسة الجاية: {dayLabel(next.date, vp.today)}
             {next.time ? ` · ${next.time}` : ""}
           </Badge>
         ) : (
-          caseRow.status === "open" && <Badge tone="dim">ما كاينة حتى جلسة مرتبة</Badge>
+          caseRow.status === "open" && !caseRow.archived && <Badge tone="dim">ما كاينة حتى جلسة مرتبة</Badge>
         )}
         {missing > 0 && <Badge tone="danger">{missing} وثائق ناقصة</Badge>}
         {latestUpdate(caseRow) && (
           <Badge tone="dim">آخر إجراء: {latestUpdate(caseRow)!.action}</Badge>
         )}
+        {caseRow.archived && <Badge tone="dim">ملف منتهي — في الأرشيف</Badge>}
       </span>
     </button>
+    <ArchiveCaseButton vp={vp} caseRow={caseRow} />
+    </div>
   );
 }
 
@@ -2004,13 +2073,17 @@ function CasesView({ vp }: { vp: VP }) {
   const [filter, setFilter] = useState<"all" | CaseRow["status"]>("all");
   /* كل نوع ديال المحاكم بوحدو: الابتدائية، الاستئنافية، التجارية… */
   const [courtFilter, setCourtFilter] = useState<"all" | CourtKind>("all");
+  /* «انتهاء الملف»: النشيطة بوحدها، والمنتهية في قسمها بوحدها
+     (ماشي «أرشيف الموكّلين» ديال الوثائق المصورة). */
+  const [showFinished, setShowFinished] = useState(false);
+  const baseCases = showFinished ? archivedCases(vp.data) : activeCases(vp.data);
   const { clientById } = maps(vp.data);
   const courtCounts = new Map<CourtKind, number>();
-  for (const c of vp.data.cases) {
+  for (const c of baseCases) {
     const kind = courtKind(c.court);
     if (kind) courtCounts.set(kind, (courtCounts.get(kind) ?? 0) + 1);
   }
-  const list = vp.data.cases
+  const list = baseCases
     .filter((c) => filter === "all" || c.status === filter)
     .filter((c) => courtFilter === "all" || courtKind(c.court) === courtFilter)
     .filter((c) => {
@@ -2029,6 +2102,31 @@ function CasesView({ vp }: { vp: VP }) {
         {vp.arrange && <AddButton label="ملف جديد" onClick={() => vp.setSheet({ kind: "case" })} />}
       </div>
       <ViewModeNotice vp={vp} />
+      <div className="mt-4 flex gap-2" role="group" aria-label="الملفات النشيطة ولا المنتهية">
+        {([
+          [false, `الملفات النشيطة (${activeCases(vp.data).length})`],
+          [true, `ملفات منتهية (${archivedCases(vp.data).length})`],
+        ] as const).map(([key, label]) => (
+          <button
+            key={String(key)}
+            type="button"
+            aria-pressed={showFinished === key}
+            onClick={() => setShowFinished(key)}
+            className={`flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl text-lg font-bold ${
+              showFinished === key
+                ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+            }`}
+          >
+            <Icon d={key ? I.archive : I.folder} size={22} /> {label}
+          </button>
+        ))}
+      </div>
+      {showFinished && (
+        <p className="mt-2 text-base text-[var(--dim)]">
+          هادو الملفات اللي سالينا معاهم بـ«انتهاء الملف»: ما كيبانوش في النشيطة ولا الجلسات ولا التنبيهات، وبياناتهم ووثائقهم باقيين كاملين. رجع أي ملف للنشيطة بضغطة على «رجعو للنشيطة».
+        </p>
+      )}
       <div className="relative mt-4">
         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[var(--dim)]">
           <Icon d={I.search} size={22} />
@@ -2067,7 +2165,7 @@ function CasesView({ vp }: { vp: VP }) {
       </div>
       <Field label="المحكمة">
         <select aria-label="نوع المحكمة" className={inputCls} value={courtFilter} onChange={(e) => setCourtFilter(e.target.value as "all" | CourtKind)}>
-          <option value="all">كل المحاكم ({vp.data.cases.length})</option>
+          <option value="all">كل المحاكم ({baseCases.length})</option>
           {COURT_GROUPS.map((group) => (
             <option key={group.key} value={group.key}>{group.label} ({courtCounts.get(group.key) ?? 0})</option>
           ))}
@@ -2079,7 +2177,7 @@ function CasesView({ vp }: { vp: VP }) {
         ))}
         {list.length === 0 && (
           <div className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
-            <p>{vp.data.cases.length === 0 ? "مازال ما كاين حتى ملف." : courtFilter !== "all" && !q.trim() ? "ما كاين حتى ملف في هاد النوع ديال المحاكم." : "ما لقينا حتى ملف بهاد القلب."}</p>
+            <p>{baseCases.length === 0 ? (showFinished ? "ما كاين حتى ملف منتهي حتى دابا." : "مازال ما كاين حتى ملف نشيط.") : courtFilter !== "all" && !q.trim() ? "ما كاين حتى ملف في هاد النوع ديال المحاكم." : "ما لقينا حتى ملف بهاد القلب."}</p>
             {vp.data.cases.length === 0 && vp.arrange && (
               <button type="button" className={`${primaryBtn} mx-auto mt-4`} onClick={() => vp.setSheet({ kind: "case" })}>
                 <Icon d={I.plus} /> زيد أول ملف ليك
@@ -2101,9 +2199,13 @@ function waLink(phone: string): string {
 
 function ClientsView({ vp }: { vp: VP }) {
   const [q, setQ] = useState("");
-  const list = vp.data.clients.filter(
+  const searched = vp.data.clients.filter(
     (c) => c.name.includes(q.trim()) || c.phone.includes(q.trim()),
   );
+  /* الموكّل يبقى ظاهر بملفاتو النشيطة؛ إلا سالات ملفاتو كاملين
+     بـ«انتهاء الملف» كيمشي لقسم «موكّلين ملفاتهم منتهية» لتحت. */
+  const list = searched.filter((c) => !clientFinished(vp.data, c.id));
+  const finishedList = searched.filter((c) => clientFinished(vp.data, c.id));
   return (
     <div>
       <div className="flex items-center justify-between">
@@ -2125,7 +2227,8 @@ function ClientsView({ vp }: { vp: VP }) {
       </div>
       <div className="mt-4 flex flex-col gap-3">
         {list.map((c) => {
-          const count = vp.data.cases.filter((x) => x.clientId === c.id).length;
+          const count = vp.data.cases.filter((x) => x.clientId === c.id && !x.archived).length;
+          const finishedCount = vp.data.cases.filter((x) => x.clientId === c.id && x.archived).length;
           const fileCount = vp.data.files.filter((f) => f.clientId === c.id).length;
           return (
             <div
@@ -2140,7 +2243,8 @@ function ClientsView({ vp }: { vp: VP }) {
               >
                 <span className="block truncate text-xl font-bold text-[var(--text)]">{c.name}</span>
                 <span className="block text-base text-[var(--dim)]">
-                  {count} {count === 1 ? "ملف" : "ملفات"}
+                  {count} {count === 1 ? "ملف نشيط" : "ملفات نشيطة"}
+                  {finishedCount > 0 ? ` · ${finishedCount} منتهي` : ""}
                   {fileCount > 0 ? ` · ${fileCount} وثائق مصورة` : ""}
                   {c.phone ? ` · ${c.phone}` : ""}
                 </span>
@@ -2157,7 +2261,7 @@ function ClientsView({ vp }: { vp: VP }) {
             </div>
           );
         })}
-        {list.length === 0 && (
+        {list.length === 0 && finishedList.length === 0 && (
           <div className="rounded-2xl bg-[var(--surface-alt)] px-4 py-6 text-center text-lg text-[var(--dim)]">
             <p>
               {vp.data.clients.length === 0
@@ -2178,6 +2282,38 @@ function ClientsView({ vp }: { vp: VP }) {
           </div>
         )}
       </div>
+      {finishedList.length > 0 && (
+        <>
+          <SectionTitle>موكّلين ملفاتهم منتهية</SectionTitle>
+          <p className="-mt-2 mb-3 text-base text-[var(--dim)]">
+            سالينا مع ملفاتهم كاملين بـ«انتهاء الملف»، فما بقاوش معمرين القائمة النشيطة. بياناتهم ووثائقهم باقيين، وافتح أي واحد باش ترجع ملفو للنشيطة إلا رجع.
+          </p>
+          <div className="flex flex-col gap-3">
+            {finishedList.map((c) => {
+              const count = vp.data.cases.filter((x) => x.clientId === c.id && x.archived).length;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => vp.openClient(c.id)}
+                  aria-label={`شوف الموكّل ${c.name}، ملفاتو منتهية`}
+                  className="flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-4 text-start opacity-80"
+                >
+                  <span className="shrink-0 text-[var(--dim)]"><Icon d={I.archive} size={26} /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xl font-bold text-[var(--text)]">{c.name}</span>
+                    <span className="block text-base text-[var(--dim)]">
+                      {count} {count === 1 ? "ملف منتهي" : "ملفات منتهية"}
+                      {c.phone ? ` · ${c.phone}` : ""}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[var(--dim)]"><Icon d={I.chevL} size={22} /></span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -2185,7 +2321,10 @@ function ClientsView({ vp }: { vp: VP }) {
 /* ---------- Tasks ---------- */
 function TasksView({ vp }: { vp: VP }) {
   const { clientById, caseById } = maps(vp.data);
-  const myTasks = visibleTasks(vp.data);
+  const archivedIds = archivedCaseIds(vp.data);
+  const myTasks = visibleTasks(vp.data).filter(
+    (t) => !(t.caseId && archivedIds.has(t.caseId)),
+  );
   const groups: { title: string; tasks: Task[] }[] = [
     { title: "فات وقتها", tasks: myTasks.filter((t) => !t.done && t.date < vp.today) },
     { title: "اليوم", tasks: myTasks.filter((t) => !t.done && t.date === vp.today) },
@@ -2495,10 +2634,18 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
               {caseRow.subject} · {caseRow.caseType}
             </p>
           </div>
-          <Badge tone={caseRow.status === "open" ? "brass" : caseRow.status === "judged" ? "ok" : "dim"}>
-            {STATUS_LABEL[caseRow.status]}
-          </Badge>
+          <span className="flex shrink-0 flex-col items-end gap-1">
+            <Badge tone={caseRow.status === "open" ? "brass" : caseRow.status === "judged" ? "ok" : "dim"}>
+              {STATUS_LABEL[caseRow.status]}
+            </Badge>
+            {caseRow.archived && <Badge tone="dim">ملف منتهي — في الأرشيف</Badge>}
+          </span>
         </div>
+        {caseRow.archived && (
+          <p className="mt-3 rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-base font-semibold text-[var(--dim)]">
+            هاد الملف منتهي ومؤرشف بـ«انتهاء الملف»: ما كيبانش في الملفات النشيطة ولا الجلسات ولا التنبيهات، وبياناتو ووثائقو باقيين كاملين هنا.
+          </p>
+        )}
         <dl className="mt-4 grid grid-cols-2 gap-3 text-base">
           {caseRow.court && (
             <div>
@@ -2544,6 +2691,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
               <Icon d={I.edit} size={20} /> عدل الملف
             </button>
           )}
+          <ArchiveCaseButton vp={vp} caseRow={caseRow} wide />
         </div>
       </div>
 
@@ -2773,7 +2921,8 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
 
 /* ---------- Client detail: بيانات الموكّل وقضاياه ووثائق كل قضية ---------- */
 function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: () => void }) {
-  const cases = vp.data.cases.filter((c) => c.clientId === client.id);
+  const cases = vp.data.cases.filter((c) => c.clientId === client.id && !c.archived);
+  const finishedCases = vp.data.cases.filter((c) => c.clientId === client.id && c.archived);
   const allFiles = vp.data.files.filter((f) => f.clientId === client.id);
   const generalFiles = allFiles.filter((f) => !f.caseId);
   const savedDocs = vp.data.savedDocuments.filter((d) => d.clientId === client.id);
@@ -2932,10 +3081,26 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         })}
         {cases.length === 0 && (
           <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-            هاد الموكّل ما عندو حتى قضية حتى دابا.
+            {finishedCases.length > 0
+              ? "ما بقى عند هاد الموكّل حتى ملف نشيط، ملفاتو منتهية لتحت."
+              : "هاد الموكّل ما عندو حتى قضية حتى دابا."}
           </p>
         )}
       </div>
+
+      {finishedCases.length > 0 && (
+        <>
+          <SectionTitle>ملفات منتهية ديال {client.name}</SectionTitle>
+          <p className="-mt-2 mb-3 text-base text-[var(--dim)]">
+            سالينا معاهم بـ«انتهاء الملف» ومشاو للأرشيف بلا حذف. رجع أي ملف للنشيطة بضغطة على «رجعو للنشيطة» حداه.
+          </p>
+          <div className="flex flex-col gap-3">
+            {finishedCases.map((c) => (
+              <CaseCard key={c.id} vp={vp} caseRow={c} />
+            ))}
+          </div>
+        </>
+      )}
 
 
       <SectionTitle
@@ -5293,7 +5458,8 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "تبويب «التخطيط» يعرض تقويم الشهر كاملًا؛ اضغط أي يوم لرؤية جلساته ومهامه.",
       "الجلسات المقبلة المستخرجة من «جديد الملف» تظهر في الصفحة الرئيسية قبل موعدها بأسبوع.",
       "في ابليكاسيو الهاتف، التيليفون يفكّرك قبل الجلسة: تنبيه في اليوم السابق وتنبيه صباح الجلسة، وتضبط أوقاتهما من «الإعدادات» ثم «تنبيهات الجلسات» (يلزم السماح بالإشعارات).",
-      "من «التخطيط»: زر «جلسات الشهر PDF» يجهّز ورقة بجلسات الشهر للطباعة أو الحفظ PDF، وزر «صيفط في واتساب» يرسلها نصًّا عبر واتساب."
+      "من «التخطيط»: زر «جلسات الشهر PDF» يجهّز ورقة بجلسات الشهر للطباعة أو الحفظ PDF، وزر «صيفط في واتساب» يرسلها نصًّا عبر واتساب.",
+      "«انتهاء الملف»: عندما ينتهي ملف (حُكم فيه وانتهينا منه) اضغط زر «انتهاء الملف» بجانبه في قائمة الملفات أو داخل الملف، فيذهب إلى قسم «ملفات منتهية» ولا يعود يظهر في الملفات النشيطة ولا الجلسات ولا التنبيهات ولا جلسات الشهر، دون حذف أي بيانات أو وثائق أو أتعاب. ويبقى الموكّل ظاهرًا بملفاته النشيطة الأخرى؛ فإذا انتهت ملفاته كلها ظهر في قسم «موكّلين ملفاتهم منتهية». ولإرجاع ملف اضغط «رجعو للنشيطة» بجانبه. وهذا غير «أرشيف الموكّلين» الخاص بالوثائق المصوّرة."
     ]
   },
   {
@@ -5375,7 +5541,8 @@ function GuidePage({ onClose }: { onClose: () => void }) {
       "ماذا يحدث إذا حذف صاحب المكتب عضوًا؟ تنقطع صلة العضو بالمكتب فورًا ولا يعود يرى مهامه ولا ملفاته.",
       "عاد موكّل قديم بعد سنوات وطلب وثائقه؟ ادخل «أرشيف الموكّلين» وابحث باسمه أو بسنة الوثيقة أو برقم الملف، وستظهر وثائقه المصنفة فورًا.",
       "الوثيقة قديمة وتاريخها ليس تاريخ اليوم؟ أدخل سنة الوثيقة نفسها في خانة «سنة الأرشيف» عند إضافتها، وسيبقى تاريخ الإضافة محفوظًا وحده.",
-      "هل يستطيع الكاتب حذف وثيقة من الأرشيف؟ لا، الحذف لصاحب المكتب وحده؛ الكاتب يضيف ويبحث ويعدّل التصنيف فقط."
+      "هل يستطيع الكاتب حذف وثيقة من الأرشيف؟ لا، الحذف لصاحب المكتب وحده؛ الكاتب يضيف ويبحث ويعدّل التصنيف فقط.",
+      "انتهى ملف ولم أعد أريده في القائمة النشيطة؟ اضغط «انتهاء الملف» بجانبه، فينتقل إلى «ملفات منتهية» دون حذف شيء، ويمكن إرجاعه في أي وقت بزر «رجعو للنشيطة»."
     ]
   }
 ];
@@ -6965,6 +7132,7 @@ export function App() {
   // في ابليكاسيو الهاتف (نهار قبل الجلسة وصباحها)
   const sessionsSig = query.data && !query.data.locked
     ? query.data.sessions.map((x) => `${x.id}:${x.date}:${x.time}:${x.done}`).join("|")
+      + "#" + query.data.cases.map((x) => `${x.id}:${x.archived ? 1 : 0}`).join("|")
     : "";
   useEffect(() => {
     if (query.data && !query.isPlaceholderData) syncReminders(query.data);

@@ -1,6 +1,6 @@
 {
-  "versionCode": 12,
-  "versionName": "2.1",
+  "versionCode": 13,
+  "versionName": "2.2",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "الأتعاب خاصة بالمحامي وحدو، مقفولة برمز خاص بيها في الإعدادات"
+  "notes": "انتهاء الملف: الملف اللي سالينا معاه يمشي للأرشيف بضغطة وحدة بلا حذف، ويرجع للنشيطة بضغطة"
 }
