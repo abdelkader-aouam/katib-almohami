@@ -81,8 +81,8 @@ body {
 }
 
 @layer base {
-  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
-    min-height: 2.75rem;
+  button, [role="button"], nav a, select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 3rem; /* 48px لمس */
   }
   input, select, textarea {
     font-size: 17px;
