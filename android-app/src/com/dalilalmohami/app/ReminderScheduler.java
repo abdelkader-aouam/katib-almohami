@@ -54,6 +54,7 @@ public class ReminderScheduler {
                 return;
             }
             boolean dayBefore = root.optBoolean("dayBefore", true);
+            boolean weekBefore = root.optBoolean("weekBefore", true);
             int dayBeforeHour = clampHour(root.optInt("dayBeforeHour", 18));
             boolean morning = root.optBoolean("morning", true);
             int morningHour = clampHour(root.optInt("morningHour", 7));
@@ -71,6 +72,18 @@ public class ReminderScheduler {
                 int baseId = it.optInt("id", i + 1) * 10;
                 Calendar sessionDay = parseDate(date);
                 if (sessionDay == null) continue;
+                if (weekBefore) {
+                    Calendar c = (Calendar) sessionDay.clone();
+                    c.add(Calendar.DAY_OF_YEAR, -7);
+                    c.set(Calendar.HOUR_OF_DAY, dayBeforeHour);
+                    c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0);
+                    if (c.getTimeInMillis() > now) {
+                        int id = baseId + 3;
+                        setAlarm(am, canExact, c.getTimeInMillis(),
+                            pendingIntent(ctx, id, "بعد سيمانة ⚖️ " + title, body, true));
+                        appendId(newIds, id);
+                    }
+                }
                 if (dayBefore) {
                     Calendar c = (Calendar) sessionDay.clone();
                     c.add(Calendar.DAY_OF_YEAR, -1);
