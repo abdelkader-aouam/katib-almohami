@@ -236,6 +236,7 @@ interface ActionResponses {
   feesDeleteEntry: { ok: true } & FeesData;
   officeCreateMember: { id: number };
   officeCreateInvite: { code: string; expiresAt: number };
+  adminCreateEntryCode: { code: string; expiresAt: number };
   officeJoin: { ok: true };
   officeRemoveMember: { ok: true };
   officeSetMemberRole: { ok: true };

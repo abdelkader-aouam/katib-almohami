@@ -428,6 +428,7 @@ const I = {
   archive: "M3 4h18v5H3zM5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4",
   settings:
     "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  bell: "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
 };
 
 /* ---------- small UI ---------- */
@@ -6217,6 +6218,7 @@ function AdminPanel({
   const [resetPassword, setResetPassword] = useState("");
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [paidDrafts, setPaidDrafts] = useState<Record<number, string>>({});
+  const [entryCode, setEntryCode] = useState("");
 
   const act = useMutation({
     mutationFn: async (fn: () => Promise<unknown>) => fn(),
@@ -6285,6 +6287,54 @@ function AdminPanel({
             كاينين {data.pendingCount} طلبات كيتسناو الموافقة ديالك.
           </p>
         )}
+
+        <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <h2 className="text-xl font-bold text-[var(--text)]">كود دخول لشخص جديد</h2>
+          <p className="mt-1 text-base text-[var(--dim)]">
+            صايب كود وصيفطو لأي واحد بغا يدخل: يكتبو في خانة «رمز الدعوة» ملي يصايب
+            الحساب، ويدخل نيشان بلا ما يتسنى القبول. الكود كيستعمل مرة وحدة وكيسالي
+            في 7 أيام، ما تصيفطوش لأي واحد آخر.
+          </p>
+          <button
+            type="button"
+            className={`${primaryBtn} mt-4`}
+            onClick={() => {
+              setErr(""); setDone("");
+              api.adminCreateEntryCode({ token })
+                .then((r) => setEntryCode(r.code))
+                .catch((e) => setErr(e.message));
+            }}
+          >
+            <Icon d={I.plus} /> صايب كود دخول
+          </button>
+          {entryCode && (
+            <>
+              <p className="mt-3 rounded-2xl bg-[var(--brass-bg)] px-4 py-4 text-center text-2xl font-extrabold tracking-wider text-[var(--text)]" dir="ltr">
+                {entryCode}
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  className={`${ghostBtn} flex-1`}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(entryCode).catch(() => {});
+                    setDone("تنسخ الكود، لصقو فين بغيتي تصيفطو.");
+                  }}
+                >
+                  نسخ الكود
+                </button>
+                <a
+                  className={`${ghostBtn} flex-1`}
+                  target="_blank"
+                  rel="noreferrer"
+                  href={`https://wa.me/?text=${encodeURIComponent(`السلام، هادا كود الدخول ديالك لتطبيق دليل المحامي والكتّاب: ${entryCode}\nدخل للتطبيق، ضغط «طلب حساب جديد»، وكتب الكود في خانة «رمز الدعوة» وغادي تدخل نيشان. الكود صالح 7 أيام ولاستعمال واحد.`)}`}
+                >
+                  صيفط في واتساب
+                </a>
+              </div>
+            </>
+          )}
+        </section>
         {expiringSoon.length > 0 && (
           <div className="mt-4 rounded-2xl bg-[var(--danger-bg)] px-4 py-3">
             <p className="text-lg font-bold text-[var(--danger)]">
@@ -7885,6 +7935,114 @@ function PublicCaseView({ token }: { token: string }) {
   );
 }
 
+/** إشعار المدير بطلبات الحساب المعلقة: بانر واضح في الشاشة الرئيسية
+    (ماشي غير بادج داخل الإعدادات)، بأسماء الطالبين وزر قبول/رفض نيشان.
+    إلا كان المتصفح عاطي إذن التنبيهات، كيطلع تنبيه مرة وحدة لكل طلب جديد. */
+function PendingRequestsBanner({
+  data,
+  token,
+  onOpenAdmin,
+}: {
+  data: Data;
+  token: string;
+  onOpenAdmin: () => void;
+}) {
+  const invalidate = useInvalidate();
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const pending = data.accounts.filter((a) => a.status === "pending");
+  const pendingIds = pending.map((a) => a.id).join(",");
+  useEffect(() => {
+    if (!pendingIds) return;
+    try {
+      const seen = localStorage.getItem("ktb-pending-notified") ?? "";
+      const fresh = pending.filter((a) => !seen.split(",").includes(String(a.id)));
+      if (fresh.length && "Notification" in window && Notification.permission === "granted") {
+        new Notification("طلب حساب جديد كيتسنى القبول", {
+          body: fresh.map((a) => a.name).join("، "),
+        });
+      }
+      localStorage.setItem("ktb-pending-notified", pendingIds);
+    } catch {
+      /* التنبيه غير زيادة، البانر هو الأساس */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingIds]);
+  const act = useMutation({
+    mutationFn: (v: { accountId: number; status: "active" | "disabled" }) =>
+      api.adminSetAccountStatus({ token, accountId: v.accountId, status: v.status }),
+    onSuccess: invalidate,
+    onError: (e) => setErr(e.message),
+  });
+  if (!data.isAdmin || pending.length === 0) return null;
+  return (
+    <section
+      role="alert"
+      aria-label="طلبات حساب كيتسناو القبول"
+      className="mb-4 rounded-3xl border-2 border-[var(--danger)] bg-[var(--danger-bg)] p-4"
+    >
+      <h2 className="flex items-center gap-2 text-xl font-extrabold text-[var(--danger)]">
+        <Icon d={I.bell} size={26} />
+        كاين {pending.length} طلب حساب كيتسنى القبول ديالك
+        <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-[var(--danger)] px-1.5 text-base font-bold text-white">
+          {pending.length}
+        </span>
+      </h2>
+      <FormError msg={err} />
+      {done && (
+        <p role="status" className="mt-2 rounded-2xl bg-[var(--ok-bg)] px-4 py-2 text-base font-semibold text-[var(--ok)]">
+          {done}
+        </p>
+      )}
+      <ul className="mt-3 flex flex-col gap-3">
+        {pending.map((a) => (
+          <li key={a.id} className="rounded-2xl bg-[var(--surface)] p-3">
+            <p className="text-lg font-bold text-[var(--text)]">
+              {a.name} · {professionLabel(a.profession)}
+            </p>
+            <p className="text-base text-[var(--dim)]" dir="ltr">
+              {a.username}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                disabled={act.isPending}
+                className="flex min-h-12 flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--ok-bg)] px-4 text-base font-bold text-[var(--ok)]"
+                onClick={() => {
+                  setErr(""); setDone("");
+                  act.mutate(
+                    { accountId: a.id, status: "active" },
+                    { onSuccess: () => setDone(`توافق على ${a.name}، يقدر يدخل دابا بحسابو.`) },
+                  );
+                }}
+              >
+                <Icon d={I.check} size={20} /> قبول
+              </button>
+              <button
+                type="button"
+                disabled={act.isPending}
+                className="flex min-h-12 flex-1 items-center justify-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
+                onClick={() => {
+                  setErr(""); setDone("");
+                  act.mutate(
+                    { accountId: a.id, status: "disabled" },
+                    { onSuccess: () => setDone(`ترفض طلب ${a.name}.`) },
+                  );
+                }}
+              >
+                <Icon d={I.x} size={20} /> رفض
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className={`${ghostBtn} mt-3 w-full`} onClick={onOpenAdmin}>
+        شوف إدارة الحسابات كاملة
+      </button>
+    </section>
+  );
+}
+
 /* ---------- App ---------- */
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "today", label: "اليوم", icon: I.sun },
@@ -7945,6 +8103,8 @@ export function App() {
     // Keep the current screen while a new unlock token loads, so forms
     // (e.g. the password-change confirmation) are not unmounted mid-flow.
     placeholderData: (prev) => prev,
+    // تحديث دوري: طلب حساب جديد يبان للمدير في البانر بلا ما يعاود يفتح
+    refetchInterval: 60_000,
   });
 
   // Stay signed in until the person himself presses «خروج»: when the
@@ -8153,6 +8313,9 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-2xl px-4 pb-40 pt-3">
+        {data && !data.locked && (
+          <PendingRequestsBanner data={data} token={token} onOpenAdmin={() => setShowAdmin(true)} />
+        )}
         {query.isPending && (
           <p className="py-16 text-center text-xl font-semibold text-[var(--dim)]">كيتحمل…</p>
         )}
