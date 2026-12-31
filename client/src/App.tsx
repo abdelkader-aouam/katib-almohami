@@ -6219,6 +6219,15 @@ function AdminPanel({
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [paidDrafts, setPaidDrafts] = useState<Record<number, string>>({});
   const [entryCode, setEntryCode] = useState("");
+  const [entryExpiresAt, setEntryExpiresAt] = useState(0);
+  const [entryLeft, setEntryLeft] = useState(0);
+  useEffect(() => {
+    if (!entryExpiresAt) return;
+    const tick = () => setEntryLeft(Math.max(0, Math.ceil((entryExpiresAt - Date.now()) / 1000)));
+    tick();
+    const t = setInterval(tick, 500);
+    return () => clearInterval(t);
+  }, [entryExpiresAt]);
 
   const act = useMutation({
     mutationFn: async (fn: () => Promise<unknown>) => fn(),
@@ -6292,8 +6301,9 @@ function AdminPanel({
           <h2 className="text-xl font-bold text-[var(--text)]">كود دخول لشخص جديد</h2>
           <p className="mt-1 text-base text-[var(--dim)]">
             صايب كود وصيفطو لأي واحد بغا يدخل: يكتبو في خانة «رمز الدعوة» ملي يصايب
-            الحساب، ويدخل نيشان بلا ما يتسنى القبول. الكود كيستعمل مرة وحدة وكيسالي
-            في 7 أيام، ما تصيفطوش لأي واحد آخر.
+            الحساب، ويدخل نيشان بلا ما يتسنى القبول. كل مرة كيتصايب كود جديد مختلف،
+            كيستعمل مرة وحدة وكيسالي في دقيقة وحدة. إلا صايبتي كود آخر، القديم
+            كيتلغى نيشان. صيفطو غير للشخص اللي بغا يدخل دابا.
           </p>
           <button
             type="button"
@@ -6301,7 +6311,7 @@ function AdminPanel({
             onClick={() => {
               setErr(""); setDone("");
               api.adminCreateEntryCode({ token })
-                .then((r) => setEntryCode(r.code))
+                .then((r) => { setEntryCode(r.code); setEntryExpiresAt(r.expiresAt); })
                 .catch((e) => setErr(e.message));
             }}
           >
@@ -6311,6 +6321,9 @@ function AdminPanel({
             <>
               <p className="mt-3 rounded-2xl bg-[var(--brass-bg)] px-4 py-4 text-center text-2xl font-extrabold tracking-wider text-[var(--text)]" dir="ltr">
                 {entryCode}
+              </p>
+              <p role="status" className={`mt-2 text-center text-lg font-extrabold ${entryLeft > 0 ? "text-[var(--danger)]" : "text-[var(--dim)]"}`}>
+                {entryLeft > 0 ? `الكود كيسالي في ${entryLeft} ثانية — صيفطو دابا` : "سالى هاد الكود، صايب كود جديد"}
               </p>
               <div className="mt-3 flex gap-2">
                 <button
@@ -6327,7 +6340,7 @@ function AdminPanel({
                   className={`${ghostBtn} flex-1`}
                   target="_blank"
                   rel="noreferrer"
-                  href={`https://wa.me/?text=${encodeURIComponent(`السلام، هادا كود الدخول ديالك لتطبيق دليل المحامي والكتّاب: ${entryCode}\nدخل للتطبيق، ضغط «طلب حساب جديد»، وكتب الكود في خانة «رمز الدعوة» وغادي تدخل نيشان. الكود صالح 7 أيام ولاستعمال واحد.`)}`}
+                  href={`https://wa.me/?text=${encodeURIComponent(`السلام، هادا كود الدخول ديالك لتطبيق دليل المحامي والكتّاب: ${entryCode}\nدخل للتطبيق، ضغط «طلب حساب جديد»، وكتب الكود في خانة «رمز الدعوة» وغادي تدخل نيشان. الكود صالح غير دقيقة وحدة ولاستعمال واحد، دخلو دابا.`)}`}
                 >
                   صيفط في واتساب
                 </a>
