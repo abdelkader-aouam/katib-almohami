@@ -1,6 +1,6 @@
 {
-  "versionCode": 20,
-  "versionName": "2.3.6",
+  "versionCode": 21,
+  "versionName": "2.3.7",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "Baron Avocat 2.3.6: إشعار طلبات الحساب وكود دخول من المدير"
+  "notes": "Baron Avocat 2.3.7: كود الدخول كيتبدل كل مرة وكيسالي في دقيقة"
 }
