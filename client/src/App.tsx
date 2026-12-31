@@ -297,7 +297,7 @@ function syncReminders(data: Data | null, settings?: ReminderSettings) {
         const day = addDaysKey(d.date, -i);
         if (day < today) break;
         out.push({ id: 900000 + d.id * 20 + i, date: day, time: "",
-          title: `⚠️ أجل ${d.kind} — ${client}`,
+          title: `أجل ${d.kind} — ${client}`,
           body: `الأجل: ${fmtDay.format(parseKey(d.date))}${c ? ` · ${c.subject}` : ""} · علمو «تدار» ملي يسالي` });
       }
       return out;
@@ -347,7 +347,7 @@ function monthSessionsText(data: Data, y: number, m: number): string {
   const monthName = fmtMonth.format(new Date(y, m, 1));
   const lines = list.map((s) => {
     const { title, body } = sessionLine(data, s);
-    return `⚖️ ${title}\n${body}${s.done ? " (دازت)" : ""}`;
+    return `${title}\n${body}${s.done ? " (دازت)" : ""}`;
   });
   return `جلسات شهر ${monthName} (${list.length})\n\n`
     + (lines.join("\n\n") || "ما كاينة حتى جلسة مرتبة هاد الشهر.");
@@ -429,6 +429,8 @@ const I = {
   settings:
     "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
   bell: "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
+  alert: "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01",
+  home: "M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5M9 21v-6h6v6",
 };
 
 /* ---------- small UI ---------- */
@@ -587,7 +589,7 @@ function CourtPicker({
           onClick={() => onChange("")}
           className="absolute left-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-lg text-[var(--dim)]"
         >
-          ✕
+          <Icon d={I.x} size={20} />
         </button>
       )}
       {open && (
@@ -949,7 +951,7 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
           try {
             const r = await api.checkConflict({ token, name: `${firstName} ${lastName}`.trim(), cin, ice, excludeClientId: client?.id ?? null });
             setConflict(r.matches.length
-              ? `⚠️ تنبيه تضارب/تكرار: ${r.matches.map((m) => `${m.name} (${m.reasons.join("، ")}) عندو ${m.cases} ملف`).join(" · ")}`
+              ? `تنبيه تضارب/تكرار: ${r.matches.map((m) => `${m.name} (${m.reasons.join("، ")}) عندو ${m.cases} ملف`).join(" · ")}`
               : "ما كاين حتى موكّل بنفس الاسم/البطاقة/ICE.");
           } catch (e) { setErr((e as Error).message); }
         }}>
@@ -1154,7 +1156,7 @@ function CaseForm({
               try {
                 const r = await api.checkConflict({ token, name: opponent.trim(), cin: "", ice: "", excludeClientId: null });
                 setConflict(r.matches.length
-                  ? `⚠️ تضارب مصالح: الخصم «${opponent.trim()}» هو موكّل قديم عندك (${r.matches.map((m) => `${m.name}، ${m.cases} ملف`).join(" · ")})`
+                  ? `تضارب مصالح: الخصم «${opponent.trim()}» هو موكّل قديم عندك (${r.matches.map((m) => `${m.name}، ${m.cases} ملف`).join(" · ")})`
                   : "");
               } catch { setConflict(""); }
             }} />
@@ -1640,15 +1642,37 @@ function TodayView({ vp }: { vp: VP }) {
     .sort((a, b) => (a.u!.nextSessionDate).localeCompare(b.u!.nextSessionDate));
   const emptyAll = activeCases(vp.data).length === 0 && liveTasks.length === 0;
 
+  const urgentCount =
+    overdue.length +
+    (vp.data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(vp.today, 7)).length;
+  const activeCount = activeCases(vp.data).length;
+  const upcomingCount = activeSessions(vp.data).filter((x) => x.date >= vp.today && !x.done).length;
+  const nextSession = activeSessions(vp.data)
+    .filter((x) => x.date >= vp.today && !x.done)
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || ""))[0];
+  const nextCase = nextSession ? caseById.get(nextSession.caseId) : undefined;
+  const statCard =
+    "baron-stat flex min-h-32 flex-col items-center justify-center gap-1 rounded-3xl px-2 py-4 text-center";
+  const serviceCard =
+    "baron-service flex min-h-36 flex-col items-center justify-center gap-1.5 rounded-3xl px-2 py-4 text-center";
+
   return (
     <div>
-      <p className="text-lg font-semibold text-[var(--brass)]">{fmtDay.format(parseKey(vp.today))}</p>
-      <h1 className="mt-1 text-3xl font-bold text-[var(--text)]">شنو عندك اليوم؟</h1>
+      <p className="text-center text-lg font-semibold text-[var(--dim)]">
+        السلام عليكم{vp.data.account ? `، ${vp.data.account.name}` : ""}
+      </p>
+      <h1 className="baron-headline mt-1 text-center">
+        شنو عندك <span>اليوم؟</span>
+      </h1>
+      <p className="mx-auto mt-3 flex w-fit items-center gap-2 rounded-full border border-[var(--gold-line)] px-4 py-1.5 text-base font-bold text-[var(--dim)]">
+        <Icon d={I.calendar} size={20} />
+        {fmtDay.format(parseKey(vp.today))}
+      </p>
       <ViewModeNotice vp={vp} />
       {(vp.data.deadlines || []).some((d) => !d.done && d.date <= addDaysKey(vp.today, 7)) && (
         <button type="button" onClick={() => vp.goTab("deadlines")}
           className="mt-4 flex min-h-16 w-full items-center gap-3 rounded-3xl border-2 border-[var(--danger)] bg-[var(--danger-bg)] px-5 py-3 text-start">
-          <span className="text-2xl">⚠️</span>
+          <span className="shrink-0 text-[var(--danger)]"><Icon d={I.alert} size={28} /></span>
           <span className="flex-1 text-lg font-extrabold text-[var(--danger)]">
             {(vp.data.deadlines || []).filter((d) => !d.done && d.date < vp.today).length > 0
               ? `كاين ${(vp.data.deadlines || []).filter((d) => !d.done && d.date < vp.today).length} أجل فات وما تعلمش «تدار»!`
@@ -1658,32 +1682,86 @@ function TodayView({ vp }: { vp: VP }) {
         </button>
       )}
 
-      <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-        <div className="dalil-navy-card rounded-3xl px-2 py-4">
-          <p className="text-3xl font-bold">{todaySessions.length}</p>
-          <p className="text-base font-semibold">جلسات اليوم</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => vp.goTab("tasks")}
-          className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-4 text-[var(--text)]"
-          aria-label="مهام اليوم، شوف المهام كاملين"
-        >
-          <p className="text-3xl font-bold">{todayTasks.filter((t) => !t.done).length}</p>
-          <p className="text-base font-semibold text-[var(--dim)]">مهام اليوم</p>
+      <div className="mt-4 grid grid-cols-3 gap-3">
+        <button type="button" onClick={() => vp.goTab("planning")} className={statCard}
+          aria-label="جلسات اليوم، شوف التخطيط">
+          <span className="baron-stat-icon"><Icon d={I.scale} size={26} /></span>
+          <span className="text-4xl font-extrabold text-white">{todaySessions.length}</span>
+          <span className="text-base font-bold text-white">جلسات اليوم</span>
+          <span className="baron-stat-sub">{upcomingCount} جلسة جاية</span>
         </button>
-        <button
-          type="button"
-          onClick={() => vp.goTab("cases")}
-          className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-4 text-[var(--text)]"
-          aria-label="الوثائق الناقصة، شوف الملفات"
-        >
-          <p className={`text-3xl font-bold ${missingDocs.length ? "text-[var(--danger)]" : ""}`}>
-            {missingDocs.length}
-          </p>
-          <p className="text-base font-semibold text-[var(--dim)]">وثائق ناقصة</p>
+        <button type="button" onClick={() => vp.goTab("cases")} className={statCard}
+          aria-label="الملفات النشيطة، شوف الملفات">
+          <span className="baron-stat-icon"><Icon d={I.folder} size={26} /></span>
+          <span className="text-4xl font-extrabold text-white">{activeCount}</span>
+          <span className="text-base font-bold text-white">ملفات نشيطة</span>
+          <span className="baron-stat-sub">{missingDocs.length} وثيقة ناقصة</span>
+        </button>
+        <button type="button" onClick={() => vp.goTab("tasks")} className={statCard}
+          aria-label="مهام مستعجلة، شوف المهام">
+          <span className="baron-stat-icon baron-stat-icon-danger"><Icon d={I.alert} size={26} /></span>
+          <span className="text-4xl font-extrabold text-white">{urgentCount}</span>
+          <span className="text-base font-bold text-white">مهام مستعجلة</span>
+          <span className="baron-stat-sub">تحتاج انتباهك</span>
         </button>
       </div>
+
+      <div className="mt-6 flex items-center justify-between">
+        <h2 className="text-xl font-extrabold text-[var(--text)]">الخدمات</h2>
+        <button type="button" onClick={() => vp.goTab("cases")}
+          className="flex min-h-12 items-center gap-1 text-base font-bold text-[var(--brass)]">
+          عرض الكل <Icon d={I.chevL} size={20} />
+        </button>
+      </div>
+      <div className="mt-2 grid grid-cols-3 gap-3">
+        <button type="button" onClick={() => vp.goTab("cases")} className={serviceCard}>
+          <span className="baron-stat-icon"><Icon d={I.users} size={28} /></span>
+          <span className="text-lg font-extrabold text-white">الملفات والموكّلين</span>
+          <span className="text-base text-[var(--dim)]">{activeCount} ملف نشيط</span>
+        </button>
+        <button type="button" onClick={() => vp.goTab("planning")} className={serviceCard}>
+          <span className="baron-stat-icon"><Icon d={I.calendar} size={28} /></span>
+          <span className="text-lg font-extrabold text-white">الجلسات والمواعيد</span>
+          <span className="text-base text-[var(--dim)]">{upcomingCount} موعد قادم</span>
+        </button>
+        <button type="button" onClick={() => vp.goTab("docs")} className={serviceCard}>
+          <span className="baron-stat-icon"><Icon d={I.file} size={28} /></span>
+          <span className="text-lg font-extrabold text-white">النماذج والوثائق</span>
+          <span className="text-base text-[var(--dim)]">{TEMPLATES.length} نموذج جاهز</span>
+        </button>
+      </div>
+
+      {nextSession && nextCase && (
+        <button type="button" onClick={() => vp.openCase(nextCase.id)}
+          className="baron-next mt-4 flex w-full items-center gap-3 rounded-3xl px-4 py-3.5 text-start"
+          aria-label="الجلسة الجاية، شوف التفاصيل">
+          <span className="baron-next-date">
+            <span className="block text-3xl font-extrabold leading-none">{parseKey(nextSession.date).getDate()}</span>
+            <span className="block text-sm font-bold">{fmtMonth.format(parseKey(nextSession.date))}</span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-bold text-[var(--brass)]">
+              الجلسة الجاية · {dayLabel(nextSession.date, vp.today)}
+              {nextSession.time ? ` · ${nextSession.time}` : ""}
+            </span>
+            <span className="block truncate text-lg font-extrabold text-white">
+              {clientById.get(nextCase.clientId)?.name ?? ""} · {nextCase.subject}
+            </span>
+            <span className="block truncate text-base text-[var(--dim)]">
+              {[nextCase.court, nextSession.courtroom ? `قاعة ${nextSession.courtroom}` : ""].filter(Boolean).join(" · ")}
+            </span>
+          </span>
+          <span className="shrink-0 rounded-full border border-[var(--gold-line)] px-3 py-1.5 text-base font-bold text-[var(--brass)]">التفاصيل</span>
+        </button>
+      )}
+
+      {vp.arrange && (
+        <button type="button" onClick={() => vp.setSheet({ kind: "case" })}
+          className="baron-gold-cta mt-4">
+          <span className="baron-gold-cta-plus"><Icon d={I.plus} size={26} /></span>
+          زيد ملف جديد
+        </button>
+      )}
 
       <button
         type="button"
@@ -5703,7 +5781,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
     "title": "١١. المكتب والفريق وإسناد المهام",
     "steps": [
       "كل حساب هو صاحب مكتبه: بياناته (الموكّلين والملفات والمهام) هي بيانات المكتب.",
-      "لإضافة الفريق، اضغط أيقونة الإعدادات ⚙ في أعلى الشاشة، ثم «المكتب والفريق».",
+      "لإضافة الفريق، اضغط أيقونة الإعدادات في أعلى الشاشة، ثم «المكتب والفريق».",
       "يمكن لصاحب المكتب إنشاء حساب لكل عضو (كاتب أو مساعد أو محامٍ متدرب) باسم دخول وكلمة سر خاصين به، أو إرسال رمز دعوة إليه.",
       "رمز الدعوة صالح سبعة أيام ولاستعمال واحد: يُدخله العضو في خانة «رمز الدعوة» عند طلب الحساب، فيُفعَّل حسابه ويدخل إلى الفريق مباشرة دون انتظار موافقة المدير.",
       "عند كتابة مهمة جديدة، اختر لمن تذهب: لعضو بعينه من الفريق أو للجميع.",
@@ -5734,7 +5812,7 @@ function GuidePage({ onClose }: { onClose: () => void }) {
   {
     "title": "١٣. الإعدادات",
     "steps": [
-      "اضغط أيقونة الإعدادات ⚙ في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
+      "اضغط أيقونة الإعدادات في أعلى الشاشة بجانب اسم الحساب؛ الصفحة الرئيسية تبقى للعمل اليومي فقط.",
       "من الإعدادات تختار وضع الاستعمال: «تعديل» هو الوضع الافتراضي، وبه تدير عملك بنفسك وتضيف الموكّلين والملفات والمواعيد وتعدّلها وتتحمّل نتيجة أعمالك؛ أما «مشاهدة» فهو اختيار للاطّلاع فقط، وفيه تختفي أزرار الإضافة وتظهر رسالة «انت في وضع مشاهدة» مع زر «بدّل لوضع تعديل» للتبديل مباشرة.",
       "من الإعدادات أيضًا: «المكتب والفريق» لإضافة الأعضاء وإسناد المهام، و«دليل الاستعمال»، و«شروط الاستعمال وحماية البيانات».",
       "«الأتعاب» في الإعدادات خاصة بصاحب المكتب وحده: تُفعَّل برمز خاص بها، ولا يراها الكاتب ولا تظهر في رابط الموكّل، وتسجّل فيها الأتعاب المتفق عليها والدفعات (كاش أو بنك) والباقي عند كل موكّل.",
@@ -6755,7 +6833,7 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
   );
   return (
     <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-      <h2 className="text-xl font-bold text-[var(--text)]">الأتعاب 💰</h2>
+      <h2 className="text-xl font-bold text-[var(--text)]">الأتعاب</h2>
       <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
         خاصة بيك انت بوحدك: الكاتب والفريق ما كيشوفوهاش، وما كتبانش
         في رابط الموكّل ولا في جلسات الشهر. مقفولة برمز خاص بيها.
@@ -7062,7 +7140,7 @@ function RemindersCard({ data }: { data: Data }) {
       : "text-[var(--dim)]"}`;
   return (
     <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-      <h2 className="text-xl font-bold text-[var(--text)]">تنبيهات الجلسات 🔔</h2>
+      <h2 className="text-xl font-bold text-[var(--text)]">تنبيهات الجلسات</h2>
       <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
         التيليفون يفكرك قبل الجلسة: تنبيه نهار قبلها وتنبيه صباحها،
         حتى إلا نسيتي وما فتحتيش الابليكاسيو.
@@ -7143,9 +7221,9 @@ function DeadlineRow({ vp, d }: { vp: VP; d: Deadline }) {
     <div className={`rounded-2xl border p-4 ${overdue ? "border-[var(--danger)] bg-[var(--danger-bg)]" : soon ? "border-[var(--brass)] bg-[var(--brass-bg)]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
       <div className="flex items-center justify-between gap-3">
         <p className="text-lg font-bold text-[var(--text)]">
-          ⚠️ أجل {d.kind} · {dayLabel(d.date, vp.today)} {fmtDayShort.format(parseKey(d.date))}
+          أجل {d.kind} · {dayLabel(d.date, vp.today)} {fmtDayShort.format(parseKey(d.date))}
         </p>
-        {d.done ? <Badge tone="ok">تدار ✓</Badge> : overdue ? <Badge tone="danger">فات الأجل!</Badge> : soon ? <Badge tone="brass">قريب</Badge> : <Badge tone="dim">جاي</Badge>}
+        {d.done ? <Badge tone="ok">تدار</Badge> : overdue ? <Badge tone="danger">فات الأجل!</Badge> : soon ? <Badge tone="brass">قريب</Badge> : <Badge tone="dim">جاي</Badge>}
       </div>
       <button type="button" className="mt-1 block text-start text-base text-[var(--dim)]"
         onClick={() => c && vp.openCase(c.id)}>
@@ -7156,7 +7234,7 @@ function DeadlineRow({ vp, d }: { vp: VP; d: Deadline }) {
         <button type="button" disabled={toggle.isPending}
           className={`min-h-11 rounded-xl px-4 text-base font-bold ${d.done ? "bg-[var(--surface-alt)] text-[var(--text)]" : "bg-[var(--ok)] text-white"}`}
           onClick={() => toggle.mutate()}>
-          {d.done ? "رجع الأجل" : "تدار ✓"}
+          {d.done ? "رجع الأجل" : "تدار"}
         </button>
         {vp.data.office?.isOwner && vp.arrange && (
           <button type="button" className="flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
@@ -7232,7 +7310,7 @@ function DeadlinesView({ vp }: { vp: VP }) {
   const open = list.filter((d) => !d.done);
   return (
     <div>
-      <h1 className="text-3xl font-bold text-[var(--text)]">الآجال ⚠️</h1>
+      <h1 className="text-3xl font-bold text-[var(--text)]">الآجال</h1>
       <p className="mt-2 text-lg text-[var(--dim)]">
         الاستئناف، التعرض، النقض، التقادم — المحامي يدخل ويأكد، والتنبيه يتكرر حتى «تدار».
       </p>
@@ -7332,7 +7410,7 @@ function CaseExtras({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow; client?
   return (
     <>
       <SectionTitle action={vp.arrange ? <AddButton label="أجل" onClick={() => setShowDeadline(!showDeadline)} /> : undefined}>
-        الآجال ⚠️
+        الآجال
       </SectionTitle>
       {showDeadline && (
         <div className="mb-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
@@ -7481,7 +7559,7 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
   };
   return (
     <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
-      <h2 className="text-xl font-bold text-[var(--text)]">الأمان والسر المهني 🔐</h2>
+      <h2 className="text-xl font-bold text-[var(--text)]">الأمان والسر المهني</h2>
       <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
         بصراحة: الاتصال مشفر (HTTPS)، قاعدة البيانات مشفرة عند المزود، وكلمات السر
         مهشية بـscrypt وما كتتخزنش كيف ما هي. ما كاينش تشفير من الطرف للطرف (E2E)
@@ -7492,7 +7570,7 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
       {done && <p role="status" className="mt-2 rounded-xl bg-[var(--ok-bg)] px-4 py-3 font-semibold text-[var(--ok)]">{done}</p>}
 
       <h3 className="mt-4 text-lg font-bold text-[var(--text)]">
-        الكود الثاني في التيليفون {data.account?.totpEnabled ? "— خدام ✓" : "— ما مفعلش"}
+        الكود الثاني في التيليفون {data.account?.totpEnabled ? "— خدام" : "— ما مفعلش"}
       </h3>
       <p className="mt-1 text-base text-[var(--dim)]">
         كود من 6 أرقام من تطبيق مصادقة (Google Authenticator ولا بحالو) زيادة على كلمة السر.
@@ -7520,7 +7598,7 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
             <button type="button" className={primaryBtn} onClick={() => run(async () => {
               await api.totpConfirm({ token, code });
               setSecret(""); setCode(""); setPassword("");
-              setDone("تفعل الكود الثاني ✓ من دابا الدخول خاصو كلمة السر + كود التيليفون.");
+              setDone("تفعل الكود الثاني من دابا الدخول خاصو كلمة السر + كود التيليفون.");
               invalidate();
             })}>أكد وفعل</button>
           </>
@@ -7558,7 +7636,7 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
               const r = await api.exportData({ token, pin: feesPin });
               downloadBlobFile(`dalil-export-${toKey(new Date())}.json`,
                 new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
-              setDone("تنزل التصدير الكامل ✓ خزنو في بلاصة آمنة.");
+              setDone("تنزل التصدير الكامل خزنو في بلاصة آمنة.");
             })}>صدر بيانات المكتب كاملة</button>
             <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] px-5 font-bold text-[var(--text)]">
               استرجع من ملف تصدير
@@ -7569,7 +7647,7 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
                   run(async () => {
                     const parsed = JSON.parse(await f.text());
                     await api.importData({ token, data: parsed.data ?? parsed });
-                    setDone("تسترجعات البيانات ✓"); invalidate();
+                    setDone("تسترجعات البيانات"); invalidate();
                   });
                 }} />
             </label>
@@ -7582,7 +7660,7 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
                     <button type="button" className="min-h-11 rounded-xl bg-[var(--surface)] px-4 font-bold text-[var(--text)]"
                       onClick={() => run(async () => {
                         await api.restoreDailyBackup({ token, date: b.date });
-                        setDone(`تسترجعات نسخة ${b.date} ✓`); invalidate();
+                        setDone(`تسترجعات نسخة ${b.date}`); invalidate();
                       })}>استرجع</button>
                   </div>
                 ))}
@@ -7873,7 +7951,7 @@ function PublicCaseView({ token }: { token: string }) {
     new Intl.DateTimeFormat("ar-MA-u-nu-latn", { day: "numeric", month: "long", year: "numeric" }).format(new Date(ms));
   return (
     <div className="mx-auto min-h-screen w-full max-w-xl px-4 py-8" dir="rtl">
-      <p className="text-center text-lg font-bold text-[var(--brass)]">⚖️ دليل المحامي والكتّاب</p>
+      <p className="text-center text-lg font-bold text-[var(--brass)]">دليل المحامي والكتّاب</p>
       {err && (
         <div className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
           <h1 className="text-2xl font-bold text-[var(--text)]">{err}</h1>
@@ -8058,7 +8136,7 @@ function PendingRequestsBanner({
 
 /* ---------- App ---------- */
 const TABS: { key: Tab; label: string; icon: string }[] = [
-  { key: "today", label: "اليوم", icon: I.sun },
+  { key: "today", label: "الرئيسية", icon: I.home },
   { key: "planning", label: "التخطيط", icon: I.calendar },
   { key: "deadlines", label: "الآجال", icon: I.clock },
   { key: "cases", label: "الملفات", icon: I.folder },
@@ -8245,40 +8323,54 @@ export function App() {
       <SafeAreaTopScrim backgroundColor="#061e44" />
 
       <header className="dalil-header sticky top-0 z-30 overflow-hidden px-3 pb-2 pt-safe">
-        <div className="dalil-title-row relative mx-auto mt-1 w-full max-w-2xl">
-          <ScalesImg className="dalil-scales-header dalil-scales-side-start" />
-          <p className="text-xl font-extrabold text-white">دليل المحامي والكتّاب</p>
-          <ScalesImg flip className="dalil-scales-header dalil-scales-side-end" />
+        <div className="relative mx-auto mt-1 flex w-full max-w-2xl items-center gap-3">
+          <img src="/logo-baron-law.png" alt="" aria-hidden="true" draggable={false}
+            className="h-14 w-14 shrink-0 rounded-2xl border-2 border-[var(--brass-bright)] object-cover" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xl font-extrabold text-[var(--brass)]">
+              {data?.office && !data.office.isOwner
+                ? `مكتب ${data.office.ownerName}`
+                : data?.account
+                  ? `مكتب ${data.account.name}`
+                  : "دليل المحامي والكتّاب"}
+            </p>
+            <p className="text-base font-semibold text-[var(--dim)]">محاماة · استشارات · مرافعة</p>
+          </div>
+          {data?.account && (
+            <>
+              <button type="button" aria-label="التنبيهات، الآجال والمهام المستعجلة"
+                onClick={() => { setOpenCaseId(null); setOpenClientId(null); setTab("deadlines"); }}
+                className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--gold-line)] text-[var(--brass)]">
+                <Icon d={I.bell} size={24} />
+                {(() => {
+                  const n = (data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(today, 7)).length
+                    + visibleTasks(data).filter((x) => !x.done && x.date < today).length;
+                  return n > 0 ? (
+                    <span className="absolute -end-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white">{n}</span>
+                  ) : null;
+                })()}
+              </button>
+              <button type="button" onClick={() => setShowSettings(true)} aria-label="الإعدادات"
+                className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--gold-line)] text-[var(--brass)]">
+                <Icon d={I.settings} size={24} />
+                {data.isAdmin && data.pendingCount > 0 && (
+                  <span aria-label={`${data.pendingCount} طلبات كيتسناو الموافقة`}
+                    className="absolute -end-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white">
+                    {data.pendingCount}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
         </div>
         {data?.account && (
-          <div className="mx-auto mt-1.5 flex max-w-2xl flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-            <p className="flex min-w-0 items-center gap-2 text-base font-bold text-[var(--text)]">
-              <Icon d={I.users} size={22} />
-              <span className="truncate">
-                {data.account.name} · {professionLabel(data.account.profession)}
-                {data.account.role === "admin" ? " · مدير" : ""}
-                {data.office && !data.office.isOwner
-                  ? ` · ${TEAM_ROLE_LABEL[data.office.myRole]} في مكتب ${data.office.ownerName}`
-                  : ""}
-              </span>
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              aria-label="الإعدادات"
-              className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
-            >
-              <Icon d={I.settings} size={24} />
-              {data.isAdmin && data.pendingCount > 0 && (
-                <span
-                  aria-label={`${data.pendingCount} طلبات كيتسناو الموافقة`}
-                  className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-sm font-bold text-white"
-                >
-                  {data.pendingCount}
-                </span>
-              )}
-            </button>
-          </div>
+          <p className="mx-auto mt-1 max-w-2xl truncate text-base font-bold text-[var(--dim)]">
+            {data.account.name} · {professionLabel(data.account.profession)}
+            {data.account.role === "admin" ? " · مدير" : ""}
+            {data.office && !data.office.isOwner
+              ? ` · ${TEAM_ROLE_LABEL[data.office.myRole]} في مكتب ${data.office.ownerName}`
+              : ""}
+          </p>
         )}
         {/* Tab bar lives in the sticky header, not pinned to the page
             bottom: the shell's own tab bar overlays the bottom of the
