@@ -1,6 +1,6 @@
 {
-  "versionCode": 19,
-  "versionName": "2.3.5",
+  "versionCode": 20,
+  "versionName": "2.3.6",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "Baron Avocat 2.3.5: الميزان أكبر في الأيقونة"
+  "notes": "Baron Avocat 2.3.6: إشعار طلبات الحساب وكود دخول من المدير"
 }
