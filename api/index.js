@@ -960,6 +960,7 @@ async function redeemInvite(account, code) {
     if (invite) await store.deleteOfficeInvite(hash);
     fail('رمز الدعوة ما صالحش ولا سالات مدتو، طلب رمز جديد من مول المكتب');
   }
+  if (invite.team_role === 'entry') fail('هادا كود دخول كيستعمل غير ملي تصايب حساب جديد');
   if (invite.owner_id === account.id) fail('ما تقدرش تدخل لمكتبك انت برمز دعوة');
   if (await store.membershipOf(account.id)) fail('انت ديجا عضو في فريق مكتب آخر، خرج منو أولا');
   if ((await store.officeMembers(account.id)).length > 0) {
@@ -1137,6 +1138,11 @@ const actions = {
       fail('رمز الدعوة ما صالحش ولا سالات مدتو، طلب رمز جديد من مول المكتب');
     }
     const account = await createAccount({ name, username, password, profession, role: 'member', status: 'active' });
+    if (invite.team_role === 'entry') {
+      // كود دخول من المدير: الحساب كيتفعل نيشان بلا ما يدخل لفريق حتى مكتب.
+      await store.deleteOfficeInvite(hash); // كود واحد لاستعمال واحد
+      return { ok: true };
+    }
     await redeemInvite(account, inviteCode);
     return { ok: true, joinedOffice: true };
   },
@@ -1164,6 +1170,18 @@ const actions = {
     const code = `DALIL-${part()}-${part()}`;
     const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
     await store.createOfficeInvite(inviteCodeHash(code), account.id, teamRole, expiresAt);
+    return { code, expiresAt };
+  },
+
+  /* كود دخول عام من المدير: يصيفطو لأي واحد بغا يدخل، يكتبو في
+     تصايب الحساب ويدخل نيشان بلا انتظار القبول. استعمال واحد،
+     كيسالي في 7 أيام، وكيتخزن غير الهاش ديالو. */
+  async adminCreateEntryCode(args, ctx) {
+    const account = await requireAdmin(args, ctx);
+    const part = () => crypto.randomBytes(3).toString('hex').toUpperCase();
+    const code = `DALIL-${part()}-${part()}`;
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    await store.createOfficeInvite(inviteCodeHash(code), account.id, 'entry', expiresAt);
     return { code, expiresAt };
   },
 
