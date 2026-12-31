@@ -246,3 +246,62 @@ body {
   width: 2.75rem; height: 2.75rem; border-radius: 999px;
   background: #061e44; color: var(--brass-bright);
 }
+
+/* كوبي كولي على صورة المالك: هيدر، بطاقات مضوية، تنقل تحتاني */
+body{background-image:radial-gradient(ellipse 90% 42% at 85% -5%,rgba(217,169,44,.14),transparent 60%),linear-gradient(45deg,transparent 48%,rgba(201,162,39,.05) 49%,rgba(201,162,39,.05) 51%,transparent 52%),linear-gradient(-45deg,transparent 48%,rgba(10,44,95,.05) 49%,rgba(10,44,95,.05) 51%,transparent 52%);background-size:auto,44px 44px,44px 44px;background-color:#030d20}
+.baron-header{background:linear-gradient(180deg,rgba(4,18,43,.97),rgba(4,18,43,.88));backdrop-filter:blur(8px)}
+.baron-header-logo{width:4.4rem;height:4.4rem;flex:none;border-radius:999px;object-fit:cover;border:2px solid var(--brass-bright);box-shadow:0 0 0 3px rgba(227,185,60,.18),0 8px 22px rgba(0,0,0,.55)}
+.baron-header-rule{display:block;width:7.5rem;height:2px;margin-top:.3rem;background:linear-gradient(90deg,transparent,var(--brass-bright),transparent)}
+.baron-header-circle,.baron-header-avatar{position:relative;display:flex;align-items:center;justify-content:center;width:3.4rem;height:3.4rem;flex:none;border-radius:999px;border:1.5px solid var(--gold-line);color:var(--brass);background:radial-gradient(circle at 50% 35%,#12305f,#061a3a)}
+.baron-header-avatar{font-size:1.5rem;font-weight:800;color:var(--brass-bright);border-color:var(--brass-bright)}
+.baron-badge{position:absolute;top:-.35rem;inset-inline-end:-.35rem;display:flex;align-items:center;justify-content:center;min-width:1.5rem;height:1.5rem;padding:0 .3rem;border-radius:999px;background:#e4572e;color:#fff;font-size:.85rem;font-weight:800}
+.baron-badge-nav{top:-.55rem;inset-inline-end:-.7rem}
+.baron-greeting{font-size:1.15rem;font-weight:700;color:#e8dfc8}
+.baron-headline{font-size:clamp(2.9rem,13.5vw,4rem);line-height:1.12;text-shadow:0 4px 24px rgba(0,0,0,.6)}
+.baron-headline span{background:linear-gradient(180deg,#f6dc8a,#d9a92c);-webkit-background-clip:text;background-clip:text;color:transparent}
+.baron-date-pill{border:1px solid var(--gold-line);border-radius:999px;padding:.35rem 1.1rem;font-size:1.02rem;font-weight:700;color:#e8dfc8;background:rgba(10,36,80,.55)}
+.baron-stat,.baron-service,.baron-next{background:linear-gradient(165deg,#0d2a58 0%,#051631 78%);border:1.5px solid rgba(227,185,60,.55);box-shadow:0 14px 30px rgba(0,0,0,.55),inset 0 1px 0 rgba(240,205,103,.35),0 0 22px rgba(217,169,44,.10)}
+.baron-stat-icon{width:3.9rem;height:3.9rem;border-radius:1.15rem;background:linear-gradient(150deg,#f0cd67,#c79a2e);color:#061e44;border:none;box-shadow:0 8px 20px rgba(217,169,44,.35)}
+.baron-stat-icon-dark{background:linear-gradient(150deg,#2a2110,#0d2a58);color:var(--brass-bright);border:1.5px solid rgba(227,185,60,.4);box-shadow:none}
+.baron-stat-icon-danger{background:radial-gradient(circle,#4a1e12,#1c0f14);color:#f0937f;border:1.5px solid rgba(240,147,127,.65);border-radius:999px;box-shadow:0 0 24px rgba(228,87,46,.35)}
+.baron-stat-num{font-size:2.9rem;line-height:1.05;font-weight:800;color:#fff}
+.baron-stat-label{font-size:1.08rem;font-weight:800;color:#fff;line-height:1.25}
+.baron-stat-sub{font-size:.88rem;color:#d8c690;background:rgba(58,47,16,.55);white-space:nowrap}
+.baron-services-title{font-size:1.45rem;font-weight:800;color:#fff;border-inline-start:4px solid var(--brass-bright);padding-inline-start:.6rem}
+.baron-service-icon{display:flex;align-items:center;justify-content:center;width:4.1rem;height:4.1rem;color:var(--brass-bright)}
+.baron-service-label{font-size:1.18rem;font-weight:800;color:#fff;line-height:1.3}
+.baron-service-sub{font-size:.95rem;color:var(--dim)}
+.baron-service-chev{position:absolute;bottom:.65rem;inset-inline-end:.65rem;display:flex;align-items:center;justify-content:center;width:2.1rem;height:2.1rem;border-radius:999px;border:1.5px solid var(--gold-line);color:var(--brass)}
+.baron-next-gavel{flex:none;color:rgba(232,195,92,.75)}
+.baron-next-date{min-width:4.6rem;padding:.7rem .5rem;border-radius:1.1rem;box-shadow:0 8px 20px rgba(217,169,44,.35)}
+.baron-gold-cta{min-height:4.6rem;border-radius:1.35rem;font-size:1.65rem;padding-inline:1rem}
+.baron-gold-cta-chev{display:flex;color:rgba(6,30,68,.65)}
+.baron-bottom-nav{position:fixed;bottom:0;inset-inline:0;z-index:40;display:grid;grid-template-columns:1fr 1fr 1.15fr 1fr 1fr;align-items:end;max-width:42rem;margin-inline:auto;padding:.45rem .6rem calc(.5rem + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(6,26,58,.92),#030d20);border-top:1.5px solid rgba(227,185,60,.45);border-radius:1.6rem 1.6rem 0 0;box-shadow:0 -12px 32px rgba(0,0,0,.55)}
+.baron-nav-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;min-height:3.9rem;border-radius:1.1rem;color:#cbbd93;font-size:.98rem;font-weight:700}
+.baron-nav-active{background:linear-gradient(160deg,rgba(240,205,103,.32),rgba(201,162,39,.14));color:var(--brass-bright);box-shadow:inset 0 0 0 1.5px rgba(240,205,103,.55)}
+.baron-nav-centre{display:flex;align-items:center;justify-content:center;width:4.6rem;height:4.6rem;margin:-1.5rem auto 0;border-radius:999px;border:2.5px solid var(--brass-bright);background:radial-gradient(circle at 50% 32%,#12305f,#04122b);color:var(--brass-bright);box-shadow:0 10px 26px rgba(0,0,0,.6),0 0 22px rgba(217,169,44,.28)}
+.dalil-scales{display:inline-flex;width:2.3rem;height:2.3rem;color:var(--brass-bright)}
+.dalil-scales-auth{width:3rem;height:3rem}
+.baron-header-logo{width:3.55rem;height:3.55rem}
+.baron-header-circle,.baron-header-avatar{width:2.95rem;height:2.95rem}
+.baron-greeting{font-size:.98rem}
+.baron-headline{font-size:clamp(2.35rem,11.5vw,3rem);white-space:nowrap}
+.baron-date-pill{padding:.22rem .95rem;font-size:.92rem}
+.baron-stat-icon{width:3.15rem;height:3.15rem;border-radius:1rem}
+.baron-stat-num{font-size:2.35rem}
+.baron-stat-label{font-size:.98rem}
+.baron-service-icon{width:3.3rem;height:3.3rem}
+.baron-service-label{font-size:1.02rem}
+.baron-services-title{font-size:1.28rem}
+.baron-headline{font-size:clamp(2.15rem,10.6vw,2.9rem)}
+.baron-next-date{min-width:4rem}
+.baron-next-gavel{display:none}
+@media(min-width:430px){.baron-next-gavel{display:block}}
+.baron-header-logo{width:3.2rem;height:3.2rem}
+.baron-stat-icon{width:2.85rem;height:2.85rem}
+.baron-stat-num{font-size:2.1rem}
+.baron-service-icon{width:2.9rem;height:2.9rem}
+.baron-next-date{min-width:3.7rem;padding:.5rem .35rem}
+.baron-gold-cta{min-height:4rem;font-size:1.45rem}
+.baron-stat-label{font-size:.92rem;white-space:nowrap}
+.baron-service-label{font-size:.98rem}
