@@ -493,6 +493,14 @@ const store = {
     db.officeInvites = db.officeInvites.filter((x) => x.code_hash !== codeHash);
     localSave(db);
   },
+  // إلغاء أكواد الدخول القديمة ديال المدير ملي يتصايب كود جديد.
+  async deleteEntryCodes(ownerId) {
+    const q = getSql();
+    if (q) { await q`DELETE FROM office_invites WHERE owner_id=${ownerId} AND team_role='entry'`; return; }
+    const db = localLoad();
+    db.officeInvites = db.officeInvites.filter((x) => !(x.owner_id === ownerId && x.team_role === 'entry'));
+    localSave(db);
+  },
 };
 
 /* ---------- صيغة workspace v2 والترحيل من القديمة ---------- */
@@ -1174,13 +1182,16 @@ const actions = {
   },
 
   /* كود دخول عام من المدير: يصيفطو لأي واحد بغا يدخل، يكتبو في
-     تصايب الحساب ويدخل نيشان بلا انتظار القبول. استعمال واحد،
-     كيسالي في 7 أيام، وكيتخزن غير الهاش ديالو. */
+     تصايب الحساب ويدخل نيشان بلا انتظار القبول. كل مرة كود جديد
+     مختلف، استعمال واحد، كيسالي في دقيقة وحدة (60 ثانية)، وملي
+     يتصايب كود جديد الأكواد القديمة اللي ما تستعملاتش كتلغى نيشان.
+     كيتخزن غير الهاش ديالو. */
   async adminCreateEntryCode(args, ctx) {
     const account = await requireAdmin(args, ctx);
+    await store.deleteEntryCodes(account.id);
     const part = () => crypto.randomBytes(3).toString('hex').toUpperCase();
     const code = `DALIL-${part()}-${part()}`;
-    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const expiresAt = Date.now() + 60 * 1000;
     await store.createOfficeInvite(inviteCodeHash(code), account.id, 'entry', expiresAt);
     return { code, expiresAt };
   },
