@@ -6,6 +6,14 @@
 // بصيغة {v:2,...}، والصيغة القديمة كتترحل عند أول قراءة بلا مسح.
 // بلا DATABASE_URL: fallback محلي ملف JSON (للاختبار فقط).
 const crypto = require('node:crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
+// سياق التدقيق لكل طلب: شكون الفاعل + مداخل صريحة كتتسنى التفريغ
+// لسجل التدقيق الثابت بعد ما تتحفظ البيانات.
+const auditCtx = new AsyncLocalStorage();
+const setAuditActor = (account, office) => {
+  const ctx = auditCtx.getStore();
+  if (ctx && account && office) ctx.actor = { account, office, ownerId: office.ownerId };
+};
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -98,6 +106,9 @@ function accountOut(a) {
     approvedAt,
     trialEndsAt: approvedAt === null ? null : approvedAt + TRIAL_MS,
     paidUntil: toMs(a.paid_until), totpEnabled: !!a.totp_enabled,
+    mustChangePassword: !!a.must_change_password,
+    passwordNoticeAt: toMs(a.password_notice_at),
+    passwordNoticeBy: a.password_notice_by || '',
   };
 }
 const publicUser = (u) => ({
@@ -147,6 +158,12 @@ async function ensureTables() {
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_until TIMESTAMPTZ`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS totp_secret TEXT`;
       await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE`;
+      // استرجاع كلمة السر من المدير: مؤقتة مهشية، 15 دقيقة، مرة وحدة.
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS temp_password_hash TEXT`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS temp_expires_at TIMESTAMPTZ`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS password_notice_at TIMESTAMPTZ`;
+      await q`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS password_notice_by TEXT`;
       // روابط الموكّل الخاصة: غير hash ديال token كيتخزن هنا للبحث السريع.
       // المكتب والفريق: مول المكتب هو صاحب workspace، والأعضاء كيدخلو
       // لبيانات مكتبو بحساباتهم. عضو في مكتب واحد فقط (member_id فريد).
@@ -162,6 +179,42 @@ async function ensureTables() {
         team_role TEXT NOT NULL DEFAULT 'clerk',
         expires_at TIMESTAMPTZ NOT NULL,
         created_at TIMESTAMPTZ DEFAULT now())`;
+      // سجل تدقيق ثابت: حتى واحد ما يقدر يبدل ولا يمسح منو (trigger).
+      await q`CREATE TABLE IF NOT EXISTS audit_log(
+        id SERIAL PRIMARY KEY,
+        owner_id INTEGER NOT NULL,
+        actor_id INTEGER,
+        actor_name TEXT,
+        role TEXT,
+        action TEXT,
+        entity TEXT,
+        entity_id INTEGER,
+        detail TEXT,
+        before JSONB,
+        after JSONB,
+        at TIMESTAMPTZ DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS audit_log_owner_at ON audit_log(owner_id, at DESC)`;
+      await q`CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'audit_log is immutable: سجل التدقيق ما كيتبدلش وما كيتمسحش'; END;
+        $$ LANGUAGE plpgsql`;
+      await q`DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='audit_log_no_update_delete') THEN
+          CREATE TRIGGER audit_log_no_update_delete BEFORE UPDATE OR DELETE ON audit_log
+          FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='audit_log_no_truncate') THEN
+          CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON audit_log
+          FOR EACH STATEMENT EXECUTE FUNCTION audit_log_immutable();
+        END IF;
+      END $$`;
+      // نسخ احتياطية يومية كاملة (30 يوم) في جدول بوحدو.
+      await q`CREATE TABLE IF NOT EXISTS office_backups(
+        id SERIAL PRIMARY KEY,
+        owner_id INTEGER NOT NULL,
+        backup_date DATE NOT NULL,
+        at TIMESTAMPTZ DEFAULT now(),
+        data JSONB NOT NULL,
+        UNIQUE(owner_id, backup_date))`;
       await q`CREATE TABLE IF NOT EXISTS case_shares(
         token_hash TEXT PRIMARY KEY,
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -185,6 +238,8 @@ function localLoad() {
   if (!Array.isArray(db.caseShares)) db.caseShares = [];
   if (!Array.isArray(db.officeMembers)) db.officeMembers = [];
   if (!Array.isArray(db.officeInvites)) db.officeInvites = [];
+  if (!Array.isArray(db.auditLog)) db.auditLog = [];
+  if (!Array.isArray(db.officeBackups)) db.officeBackups = [];
   if (!db.nextAccountId) {
     db.nextAccountId = db.accounts.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1;
   }
@@ -201,8 +256,10 @@ function localSave(db) {
 const ACCOUNT_COLUMNS = [
   'name', 'username', 'password_hash', 'role', 'is_admin', 'status', 'profession',
   'is_primary', 'failed_attempts', 'locked_until', 'last_login_at', 'approved_at', 'paid_until', 'totp_secret', 'totp_enabled',
+  'temp_password_hash', 'temp_expires_at', 'must_change_password', 'password_notice_at', 'password_notice_by',
 ];
-const TIME_COLUMNS = new Set(['locked_until', 'last_login_at', 'approved_at', 'paid_until']);
+const TIME_COLUMNS = new Set(['locked_until', 'last_login_at', 'approved_at', 'paid_until',
+  'temp_expires_at', 'password_notice_at']);
 const dbValue = (col, v) => {
   if (v === undefined) return null;
   if (TIME_COLUMNS.has(col)) {
@@ -315,6 +372,7 @@ const store = {
     db.caseShares = db.caseShares.filter((x) => x.account_id !== id);
     db.officeMembers = db.officeMembers.filter((x) => x.owner_id !== id && x.member_id !== id);
     db.officeInvites = db.officeInvites.filter((x) => x.owner_id !== id);
+    db.officeBackups = (db.officeBackups || []).filter((x) => x.owner_id !== id);
     delete db.workspaces[id];
     localSave(db);
   },
@@ -501,6 +559,93 @@ const store = {
     db.officeInvites = db.officeInvites.filter((x) => !(x.owner_id === ownerId && x.team_role === 'entry'));
     localSave(db);
   },
+  // سجل التدقيق: غير الزيادة والقراءة — ما كاين حتى update/delete هنا
+  // ولا في الـactions، وفي Postgres الـtrigger كيرفضهم حتى من برا.
+  async appendAudit(ownerId, entries) {
+    if (!entries.length) return;
+    const q = getSql();
+    if (q) {
+      for (const e of entries) {
+        await q`INSERT INTO audit_log(owner_id,actor_id,actor_name,role,action,entity,entity_id,detail,before,after,at)
+          VALUES(${ownerId},${e.actorId},${e.actorName},${e.role},${e.action},${e.entity},${e.entityId},${e.detail},
+          ${e.before === null || e.before === undefined ? null : JSON.stringify(e.before)}::jsonb,
+          ${e.after === null || e.after === undefined ? null : JSON.stringify(e.after)}::jsonb,
+          ${new Date(e.at || Date.now()).toISOString()})`;
+      }
+      return;
+    }
+    const db = localLoad();
+    let nextId = db.auditLog.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1;
+    for (const e of entries) db.auditLog.push({ id: nextId++, owner_id: ownerId, ...e });
+    localSave(db);
+  },
+  async listAudit(ownerId, limit = 300) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT * FROM audit_log WHERE owner_id=${ownerId} ORDER BY id DESC LIMIT ${limit}`;
+      return r.map((x) => ({
+        id: x.id, actorId: x.actor_id, actorName: x.actor_name || '', role: x.role || '',
+        action: x.action || '', entity: x.entity || '', entityId: x.entity_id,
+        detail: x.detail || '', before: x.before ?? null, after: x.after ?? null,
+        at: toMs(x.at) || 0,
+      }));
+    }
+    return localLoad().auditLog.filter((x) => x.owner_id === ownerId)
+      .slice(-limit).reverse()
+      .map(({ owner_id, ...rest }) => ({ before: null, after: null, ...rest }));
+  },
+  async upsertOfficeBackup(ownerId, date, data) {
+    const q = getSql();
+    if (q) {
+      await q`INSERT INTO office_backups(owner_id,backup_date,at,data)
+        VALUES(${ownerId},${date},now(),${JSON.stringify(data)}::jsonb)
+        ON CONFLICT(owner_id,backup_date) DO UPDATE SET at=now(), data=EXCLUDED.data`;
+      // الاحتفاظ بآخر 30 نسخة فقط.
+      await q`DELETE FROM office_backups WHERE owner_id=${ownerId} AND id NOT IN
+        (SELECT id FROM office_backups WHERE owner_id=${ownerId} ORDER BY backup_date DESC LIMIT 30)`;
+      return;
+    }
+    const db = localLoad();
+    db.officeBackups = db.officeBackups.filter((b) => !(b.owner_id === ownerId && b.date === date));
+    db.officeBackups.push({ id: db.officeBackups.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1,
+      owner_id: ownerId, date, at: Date.now(), data });
+    const mine = db.officeBackups.filter((b) => b.owner_id === ownerId)
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+    const keep = new Set(mine.slice(0, 30).map((b) => b.id));
+    db.officeBackups = db.officeBackups.filter((b) => b.owner_id !== ownerId || keep.has(b.id));
+    localSave(db);
+  },
+  async listOfficeBackups(ownerId) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT backup_date, at FROM office_backups WHERE owner_id=${ownerId}
+        ORDER BY backup_date DESC LIMIT 30`;
+      return r.map((x) => ({
+        date: x.backup_date instanceof Date ? x.backup_date.toISOString().slice(0, 10) : String(x.backup_date).slice(0, 10),
+        at: toMs(x.at) || 0, source: 'table',
+      }));
+    }
+    return localLoad().officeBackups.filter((b) => b.owner_id === ownerId)
+      .map((b) => ({ date: b.date, at: b.at, source: 'table' }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 30);
+  },
+  async getOfficeBackup(ownerId, date) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT data, at FROM office_backups WHERE owner_id=${ownerId} AND backup_date=${date}`;
+      return r[0] ? { date, at: toMs(r[0].at) || 0, data: r[0].data } : null;
+    }
+    const b = localLoad().officeBackups.find((x) => x.owner_id === ownerId && x.date === date);
+    return b ? { date: b.date, at: b.at, data: b.data } : null;
+  },
+  async listWorkspaceOwnerIds() {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT account_id FROM workspaces ORDER BY account_id`;
+      return r.map((x) => x.account_id);
+    }
+    return Object.keys(localLoad().workspaces).map(Number).filter(Boolean);
+  },
 };
 
 /* ---------- صيغة workspace v2 والترحيل من القديمة ---------- */
@@ -652,6 +797,8 @@ function normalizeWs(raw) {
       // النشيطة/الجلسات/التنبيهات، ويرجع بضغطة. البيانات كاملة كتبقى.
       archived: !!c.archived,
       archivedAt: c.archived ? (toMs(c.archivedAt) || null) : null,
+      // إسناد الملف لعضو في الفريق (الكاتب/المساعد كيشوف غير المسند ليه).
+      assignedToId: intOrNull(c.assignedToId),
       notes: str(c.notes),
     };
   });
@@ -790,6 +937,8 @@ function normalizeWs(raw) {
     actorName: str(d && d.actorName), role: str(d && d.role),
     action: str(d && d.action), entity: str(d && d.entity),
     entityId: intOrNull(d && d.entityId), detail: str(d && d.detail).slice(0, 300),
+    before: d && d.before !== undefined ? d.before : null,
+    after: d && d.after !== undefined ? d.after : null,
     at: toMs(d && d.at) || Date.now(),
   })).slice(-2000);
   ws.backups = arr(src.backups).filter((b) => b && typeof b === 'object' && str(b.date))
@@ -799,6 +948,8 @@ function normalizeWs(raw) {
     clientId: intOrNull(d.clientId), caseId: intOrNull(d.caseId),
     templateKey: str(d.templateKey), title: str(d.title),
     fieldsJson: typeof d.fieldsJson === 'string' ? d.fieldsJson : '{}',
+    // «وثيقة واجدة»: مول المكتب كيسدها، الكاتب ما يبدلها ما يمسحها.
+    finalized: !!(d && d.finalized),
     updatedAt: toMs(d.updatedAt) || Date.now(),
   }));
   return { ws, migrated: !isV2 };
@@ -809,10 +960,101 @@ async function loadWs(accountId) {
   if (migrated) await store.saveWorkspace(accountId, ws); // الترحيل كيتحفظ عند أول قراءة
   return ws;
 }
+/* ---------- سجل التدقيق الثابت: diff قبل/بعد ----------
+   كل mutateWs كيقارن المجموعات قبل وبعد وكيكتب في audit_log
+   شكون/إمتى/شنو تبدل (قبل ← بعد)، بلا أسرار: dataBase64 ديال
+   الوثائق، shareToken، توقيع الأصول، وPIN/الأتعاب ما كيدخلوش. */
+const AUDIT_COLLECTIONS = {
+  clients: 'موكّل', cases: 'ملف', sessions: 'جلسة', documents: 'وثيقة',
+  tasks: 'مهمة', files: 'وثيقة مصورة', savedDocuments: 'وثيقة محفوظة',
+  deadlines: 'أجل', procedures: 'إجراء', originals: 'أصل',
+};
+const AUDIT_STRIP = new Set(['dataBase64', 'shareToken', 'pinHash', 'signature']);
+function auditClean(v) {
+  if (Array.isArray(v)) return v.map(auditClean);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (!AUDIT_STRIP.has(k)) out[k] = auditClean(val);
+    }
+    return out;
+  }
+  if (typeof v === 'string' && v.length > 2000) return v.slice(0, 2000) + '…';
+  return v;
+}
+function auditSnapshot(ws) {
+  const snap = {};
+  for (const k of Object.keys(AUDIT_COLLECTIONS)) {
+    snap[k] = new Map((ws[k] || []).map((row) => [row.id, auditClean(JSON.parse(JSON.stringify(row)))]));
+  }
+  return snap;
+}
+function auditDiffEntries(before, ws, actor) {
+  const entries = [];
+  const at = Date.now();
+  for (const [k, entity] of Object.entries(AUDIT_COLLECTIONS)) {
+    const prev = before[k];
+    const now = new Map((ws[k] || []).map((row) => [row.id, auditClean(JSON.parse(JSON.stringify(row)))]));
+    for (const [id, after] of now) {
+      if (!prev.has(id)) {
+        entries.push({ action: 'زاد', entity, entityId: id, detail: '', before: null, after, at });
+      } else if (JSON.stringify(prev.get(id)) !== JSON.stringify(after)) {
+        entries.push({ action: 'بدل', entity, entityId: id, detail: '', before: prev.get(id), after, at });
+      }
+    }
+    for (const [id, b] of prev) {
+      if (!now.has(id)) {
+        entries.push({ action: 'مسح', entity, entityId: id, detail: '', before: b, after: null, at });
+      }
+    }
+  }
+  return entries.map((e) => ({
+    actorId: actor.account.id, actorName: actor.account.name,
+    role: actor.office.myRole, ...e,
+  }));
+}
+async function flushAuditEntries(entries) {
+  const byOwner = new Map();
+  for (const e of entries) {
+    const { ownerId, ...rest } = e;
+    if (!byOwner.has(ownerId)) byOwner.set(ownerId, []);
+    byOwner.get(ownerId).push(rest);
+  }
+  for (const [ownerId, list] of byOwner) {
+    try { await store.appendAudit(ownerId, list); }
+    catch (err) { console.error('audit_log write failed', err); }
+  }
+}
+async function flushAuditQueue() {
+  const ctx = auditCtx.getStore();
+  if (!ctx || !ctx.queue.length) return;
+  await flushAuditEntries(ctx.queue.splice(0));
+}
 async function mutateWs(accountId, fn) {
   const ws = await loadWs(accountId);
-  const result = fn(ws); // إلا رمات خطأ، ما كيتحفظ والو
+  const ctx = auditCtx.getStore();
+  const queueStart = ctx ? ctx.queue.length : 0;
+  const before = ctx && ctx.actor && ctx.actor.ownerId === accountId ? auditSnapshot(ws) : null;
+  let result;
+  try {
+    result = fn(ws); // إلا رمات خطأ، ما كيتحفظ والو
+  } catch (e) {
+    if (ctx) ctx.queue.length = queueStart; // مداخل صريحة ديال عملية فشلات ما تتكتبش
+    throw e;
+  }
   await store.saveWorkspace(accountId, ws);
+  if (ctx && ctx.actor && ctx.actor.ownerId === accountId) {
+    const diff = before ? auditDiffEntries(before, ws, ctx.actor) : [];
+    const explicit = ctx.queue.splice(queueStart);
+    // المدخل الصريح اللي كيغطيه الـdiff (نفس الكيان) ما يتضوبلش؛
+    // الصريح بوحدو (شاف/استرجع/صدّر/حيد عضو…) كيبقى.
+    const kept = explicit.filter((e) => !diff.some(
+      (d) => d.entity === e.entity && d.entityId === e.entityId));
+    await flushAuditEntries([
+      ...kept,
+      ...diff.map((d) => ({ ownerId: accountId, ...d })),
+    ]);
+  }
   return result;
 }
 
@@ -953,12 +1195,44 @@ async function officeOf(account) {
 async function requireOffice(args, ctx) {
   const account = await requireAccount(args, ctx);
   const office = await officeOf(account);
+  setAuditActor(account, office);
   return { account, office, ownerId: office.ownerId };
 }
 async function requireOfficeOwner(args, ctx) {
   const r = await requireOffice(args, ctx);
-  if (!r.office.isOwner) fail('هادشي غير لمول المكتب');
+  if (!r.office.isOwner) fail('هادشي غير لمول المكتب (المحامي)', 403);
   return r;
+}
+/* ---------- صلاحيات الكاتب/المساعد: غير الملفات المسندة ليه ----------
+   مول المكتب (المحامي) كلشي. المتمرن كيبقى بالوصول الواسع اللي كان
+   عندو (الأتعاب بوحدها مسدودة عليه بحال الكل). الكاتب والمساعد:
+   غير الملفات اللي assignedToId ديالها هو، وكلشي مربوط بيها. */
+const RESTRICTED_ROLES = ['clerk', 'assistant'];
+const isRestricted = (office) =>
+  !!office && !office.isOwner && RESTRICTED_ROLES.includes(office.myRole);
+const assignedCaseIds = (ws, accountId) =>
+  new Set(ws.cases.filter((c) => c.assignedToId === accountId).map((c) => c.id));
+const assignedClientIds = (ws, accountId) => {
+  const ids = assignedCaseIds(ws, accountId);
+  return new Set(ws.cases.filter((c) => ids.has(c.id)).map((c) => c.clientId));
+};
+function guardCase(ws, office, account, caseId) {
+  if (isRestricted(office) && !assignedCaseIds(ws, account.id).has(caseId)) {
+    fail('هاد الملف ماشي مسند ليك، هضر مع مول المكتب إلا خاصك تخدم عليه', 403);
+  }
+}
+function guardClient(ws, office, account, clientId) {
+  if (isRestricted(office) && !assignedClientIds(ws, account.id).has(clientId)) {
+    fail('هاد الموكّل ما عندو حتى ملف مسند ليك', 403);
+  }
+}
+// وثيقة/أصل مربوط بملف ولا بموكّل: يكفي واحد فيهم يكون مسند.
+function guardLinked(ws, office, account, caseId, clientId) {
+  if (!isRestricted(office)) return;
+  const cases = assignedCaseIds(ws, account.id);
+  const clients = assignedClientIds(ws, account.id);
+  if ((caseId && cases.has(caseId)) || (clientId && clients.has(clientId))) return;
+  fail('هادشي ماشي مربوط بملف مسند ليك', 403);
 }
 const inviteCodeHash = (code) => sha(String(code || '').trim().toUpperCase().replace(/\s/g, ''));
 async function redeemInvite(account, code) {
@@ -1030,13 +1304,31 @@ function deleteCaseFromWs(ws, id) {
 /* ---------- سجل التدقيق + نسخة احتياطية يومية ---------- */
 function audit(ws, account, office, action, entity, entityId, detail) {
   if (!Array.isArray(ws.audit)) ws.audit = [];
-  ws.audit.push({
+  const entry = {
     id: (ws.nextIds.audit = Math.max(ws.nextIds.audit || 1, 1), ws.nextIds.audit++),
     actorId: account ? account.id : null, actorName: account ? account.name : '',
     role: office ? office.myRole : '', action, entity,
-    entityId: entityId || null, detail: String(detail || '').slice(0, 300), at: Date.now(),
-  });
+    entityId: entityId || null, detail: String(detail || '').slice(0, 300),
+    before: null, after: null, at: Date.now(),
+  };
+  ws.audit.push(entry); // النسخة القديمة في workspace كتبقى مقروءة
   if (ws.audit.length > 2000) ws.audit = ws.audit.slice(-2000);
+  const ctx = auditCtx.getStore();
+  if (ctx && office) {
+    const { id, ...rest } = entry;
+    ctx.queue.push({ ownerId: office.ownerId, ...rest });
+  }
+}
+// قراءة السجل: الجديد من audit_log الثابت + القديم من workspace
+// (قبل هاد النسخة) مدموجين بلا تضويب، الأحدث أولا، آخر 300.
+async function mergedAudit(ownerId, ws) {
+  const table = await store.listAudit(ownerId, 300);
+  const legacy = [...(ws.audit || [])].map((a) => ({ before: null, after: null, ...a }));
+  const fresh = legacy.filter((a) => !table.some((t) =>
+    t.actorId === a.actorId && t.action === a.action && t.entity === a.entity &&
+    t.entityId === a.entityId && Math.abs((t.at || 0) - (a.at || 0)) < 5000 &&
+    t.before === null && t.after === null));
+  return [...table, ...fresh].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 300);
 }
 function dailyBackup(ws) {
   const today = new Date().toISOString().slice(0, 10);
@@ -1051,6 +1343,40 @@ function dailyBackup(ws) {
   } });
   ws.backups = ws.backups.slice(-7);
   return true;
+}
+/* نسخة كاملة في office_backups (30 يوم، بالوثائق المصورة كاملة).
+   رمز الأتعاب ما كيدخلش في النسخة: الاسترجاع كيحافظ على الرمز
+   الحالي. سجل التدقيق ما كيترجعش فوق الثابت أبداً.
+   حد صادق: النسخة في نفس قاعدة البيانات عند نفس المزود — كتحمي
+   من الغلط/المسح، ماشي من ضياع الحساب عند المزود. التصدير
+   اليدوي «صدّر نسخة» هو اللي خاصو يتخزن برا. */
+function snapshotData(ws) {
+  const clone = JSON.parse(JSON.stringify(ws));
+  clone.audit = [];
+  clone.backups = [];
+  if (clone.fees) clone.fees.pinHash = '';
+  return clone;
+}
+const snapshotCache = new Map(); // ownerId -> date (بلا استعلام في كل getAll)
+async function snapshotDailyIfNeeded(ownerId, ws) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (snapshotCache.get(ownerId) === today) return false;
+  const existing = await store.listOfficeBackups(ownerId);
+  if (existing.some((b) => b.date === today)) {
+    snapshotCache.set(ownerId, today);
+    return false;
+  }
+  await store.upsertOfficeBackup(ownerId, today, snapshotData(ws));
+  snapshotCache.set(ownerId, today);
+  return true;
+}
+async function mergedBackupList(ownerId, ws) {
+  const table = await store.listOfficeBackups(ownerId);
+  const seen = new Set(table.map((b) => b.date));
+  const legacy = (ws.backups || [])
+    .filter((b) => !seen.has(b.date))
+    .map((b) => ({ date: b.date, at: b.at, source: 'legacy' }));
+  return [...table, ...legacy].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 30);
 }
 const normName = (v) => String(v || '').trim().toLowerCase()
   .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
@@ -1078,19 +1404,56 @@ const actions = {
         feesEnabled: false, feesHasPin: false,
       };
     }
+    if (account.must_change_password) {
+      // دخل بكلمة مؤقتة: حتى بيانات ما كتبان حتى يبدل كلمة السر.
+      return {
+        ...base, locked: false, clients: [], cases: [], sessions: [],
+        documents: [], tasks: [], files: [], savedDocuments: [], deadlines: [], procedures: [], originals: [], audit: [], backups: [],
+        feesEnabled: false, feesHasPin: false,
+      };
+    }
     const ws = await loadWs(office.ownerId);
+    setAuditActor(account, office);
     if (dailyBackup(ws)) await store.saveWorkspace(office.ownerId, ws);
+    // نسخة كاملة ديال اليوم في الجدول (القديمة في workspace كتبقى fallback).
+    try { await snapshotDailyIfNeeded(office.ownerId, ws); }
+    catch (e) { console.error('daily snapshot failed', e); }
+    // الكاتب/المساعد: غير المسند ليه وكلشي مربوط بيه.
+    const restricted = isRestricted(office);
+    const myCases = restricted ? assignedCaseIds(ws, account.id) : null;
+    const myClients = restricted ? assignedClientIds(ws, account.id) : null;
+    const inScope = {
+      clients: restricted ? ws.clients.filter((c) => myClients.has(c.id)) : ws.clients,
+      cases: restricted ? ws.cases.filter((c) => myCases.has(c.id)) : ws.cases,
+      sessions: restricted ? ws.sessions.filter((x) => myCases.has(x.caseId)) : ws.sessions,
+      documents: restricted ? ws.documents.filter((x) => myCases.has(x.caseId)) : ws.documents,
+      tasks: restricted
+        ? ws.tasks.filter((t) => t.assigneeId === account.id || (t.caseId && myCases.has(t.caseId)))
+        : ws.tasks,
+      files: restricted
+        ? ws.files.filter((f) => (f.caseId && myCases.has(f.caseId)) || myClients.has(f.clientId))
+        : ws.files,
+      savedDocuments: restricted
+        ? ws.savedDocuments.filter((d) => (d.caseId && myCases.has(d.caseId)) ||
+            (d.clientId && myClients.has(d.clientId)))
+        : ws.savedDocuments,
+      deadlines: restricted ? (ws.deadlines || []).filter((d) => myCases.has(d.caseId)) : (ws.deadlines || []),
+      procedures: restricted ? (ws.procedures || []).filter((d) => myCases.has(d.caseId)) : (ws.procedures || []),
+      originals: restricted
+        ? (ws.originals || []).filter((d) => (d.caseId && myCases.has(d.caseId)) || myClients.has(d.clientId))
+        : (ws.originals || []),
+    };
     const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     const byDateTime = (a, b) =>
       a.date < b.date ? -1 : a.date > b.date ? 1 : a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
     return {
       ...base, locked: false,
-      clients: [...ws.clients].sort(byName),
-      cases: [...ws.cases].sort((a, b) => a.id - b.id),
-      sessions: [...ws.sessions].sort(byDateTime),
-      documents: [...ws.documents].sort((a, b) => a.id - b.id),
-      tasks: [...ws.tasks].sort(byDateTime),
-      files: [...ws.files].sort((a, b) => a.id - b.id).map((f) => ({
+      clients: [...inScope.clients].sort(byName),
+      cases: [...inScope.cases].sort((a, b) => a.id - b.id),
+      sessions: [...inScope.sessions].sort(byDateTime),
+      documents: [...inScope.documents].sort((a, b) => a.id - b.id),
+      tasks: [...inScope.tasks].sort(byDateTime),
+      files: [...inScope.files].sort((a, b) => a.id - b.id).map((f) => ({
         id: f.id, clientId: f.clientId, caseId: f.caseId, title: f.title,
         category: f.category, contentType: f.contentType, fileName: f.fileName,
         sizeBytes: f.sizeBytes, notes: f.notes,
@@ -1100,12 +1463,12 @@ const actions = {
         url: `data:${f.contentType};base64,${f.dataBase64}`,
         createdAt: f.createdAt,
       })),
-      savedDocuments: [...ws.savedDocuments].sort((a, b) => a.id - b.id),
-      deadlines: [...(ws.deadlines || [])].sort(byDateTime),
-      procedures: [...(ws.procedures || [])].sort((a, b) => a.id - b.id),
-      originals: [...(ws.originals || [])].sort((a, b) => b.id - a.id),
-      audit: office.isOwner ? [...(ws.audit || [])].slice(-300).reverse() : [],
-      backups: office.isOwner ? (ws.backups || []).map((b) => ({ date: b.date, at: b.at })) : [],
+      savedDocuments: [...inScope.savedDocuments].sort((a, b) => a.id - b.id),
+      deadlines: [...inScope.deadlines].sort(byDateTime),
+      procedures: [...inScope.procedures].sort((a, b) => a.id - b.id),
+      originals: [...inScope.originals].sort((a, b) => b.id - a.id),
+      audit: office.isOwner ? await mergedAudit(office.ownerId, ws) : [],
+      backups: office.isOwner ? await mergedBackupList(office.ownerId, ws) : [],
       // الأتعاب: غير علم التفعيل لمول المكتب؛ المبالغ ما كتخرجش من هنا أبداً.
       feesEnabled: office.isOwner ? !!ws.fees?.enabled : false,
       feesHasPin: office.isOwner ? !!ws.fees?.pinHash : false,
@@ -1205,10 +1568,41 @@ const actions = {
 
   async officeRemoveMember(args, ctx) {
     const memberId = idField(args, 'memberId');
-    const { account } = await requireOfficeOwner(args, ctx);
+    const { account, office } = await requireOfficeOwner(args, ctx);
     if (memberId === account.id) fail('ما تقدرش تحيد راسك من مكتبك');
+    const member = await store.byId(memberId);
     await store.removeOfficeMember(account.id, memberId);
+    // الجلسات ديالو كتسد نيشان: التوكن اللي عندو ما يبقاش خدام.
+    await store.deleteAccountSessions(memberId);
+    const ws = await loadWs(account.id);
+    audit(ws, account, office, 'حيد عضو من الفريق وسد جلساتو', 'عضو', memberId,
+      member ? member.name : '');
+    await store.saveWorkspace(account.id, ws);
     return { ok: true };
+  },
+
+  // إسناد ملف لعضو (مول المكتب وحدو): الكاتب/المساعد كيشوف غير المسند ليه.
+  async assignCase(args, ctx) {
+    const caseId = idField(args, 'caseId');
+    const assignedToId = idField(args, 'assignedToId', { nullable: true });
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    if (assignedToId && !office.members.some((m) => m.id === assignedToId)) {
+      fail('هاد العضو ما كاينش في فريق المكتب');
+    }
+    return mutateWs(ownerId, (ws) => {
+      const c = ownCase(ws, caseId);
+      c.assignedToId = assignedToId;
+      audit(ws, account, office, 'أسند الملف', 'ملف', caseId,
+        assignedToId ? (office.members.find((m) => m.id === assignedToId)?.name || '') : 'بلا إسناد');
+      return { ok: true, assignedToId };
+    });
+  },
+
+  // سجل التدقيق الثابت: مول المكتب وحدو، الكاتب 403.
+  async auditList(args, ctx) {
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const ws = await loadWs(ownerId);
+    return { audit: await mergedAudit(ownerId, ws) };
   },
 
   async officeSetMemberRole(args, ctx) {
@@ -1236,6 +1630,30 @@ const actions = {
     if (!account) fail('اسم الدخول ولا كلمة السر غالطين', 401);
     const lockedUntil = toMs(account.locked_until);
     if (lockedUntil && lockedUntil > Date.now()) fail('محاولات كثيرة غالطة، تسنى شوية وعاود');
+    // كلمة مؤقتة من المدير: 15 دقيقة، مرة وحدة، ومن بعد تبديل إجباري.
+    if (account.temp_password_hash && checkPass(password, account.temp_password_hash)) {
+      if (account.status === 'pending') {
+        fail('حسابك باقي كيتسنى موافقة المدير، ملي يوافق غادي تقدر تدخل');
+      }
+      if (account.status === 'disabled') fail('هاد الحساب موقف، هضر مع المدير');
+      if (account.totp_enabled && !checkTotp(account.totp_secret, args.totp)) {
+        fail('خاص كود التيليفون: دخل الكود ديال 6 أرقام من تطبيق المصادقة', 401);
+      }
+      if (!toMs(account.temp_expires_at) || toMs(account.temp_expires_at) < Date.now()) {
+        await store.updateAccount(account.id, {
+          temp_password_hash: null, temp_expires_at: null,
+        });
+        fail('سالات مدة كلمة السر المؤقتة (15 دقيقة)، طلب وحدة جديدة من الإدارة', 401);
+      }
+      // كتستهلك نيشان: نفس المؤقتة ما تعاودش تخدم.
+      await store.updateAccount(account.id, {
+        temp_password_hash: null, temp_expires_at: null,
+        failed_attempts: 0, locked_until: null, last_login_at: Date.now(),
+      });
+      const tempToken = await store.createSession(account.id);
+      ctx.setCookie(tempToken);
+      return { token: tempToken, mustChangePassword: true };
+    }
     if (!checkPass(password, account.password_hash)) {
       const failed = (account.failed_attempts || 0) + 1;
       await store.updateAccount(account.id, {
@@ -1396,18 +1814,22 @@ const actions = {
   },
 
   async changeMyPassword(args, ctx) {
-    const currentPassword = args.currentPassword;
-    if (typeof currentPassword !== 'string' || currentPassword.length < 1) {
-      fail('دخل كلمة السر الحالية');
-    }
+    const currentPassword = typeof args.currentPassword === 'string' ? args.currentPassword : '';
     if (currentPassword.length > 64) fail('كلمة السر طويلة بزاف');
     const newPassword = passwordField(args, 'newPassword');
     const token = tokenOf(args, ctx);
     const account = await store.sessionAccount(token);
     if (!account) fail('خاص تسجل الدخول بحسابك أولا');
-    if (!checkPass(currentPassword, account.password_hash)) fail('كلمة السر الحالية غالطة');
+    // اللي دخل بالمؤقتة ما عندوش القديمة (تحرقات ملي تصايبات المؤقتة):
+    // الجلسة ديالو بوحدها كافية باش يبدل، وكلشي آخر مسدود عليه حتى يبدل.
+    if (!account.must_change_password &&
+        !checkPass(currentPassword, account.password_hash)) {
+      fail('كلمة السر الحالية غالطة');
+    }
     await store.updateAccount(account.id, {
       password_hash: hashPass(newPassword), failed_attempts: 0, locked_until: null,
+      must_change_password: false, temp_password_hash: null, temp_expires_at: null,
+      password_notice_at: null, password_notice_by: null,
     });
     await store.deleteAccountSessions(account.id, token); // الأجهزة الأخرى كتخرج
     return { ok: true };
@@ -1442,16 +1864,45 @@ const actions = {
     return { ok: true };
   },
 
+  /* استرجاع كلمة السر: المدير كيصايب كلمة مؤقتة (15 دقيقة، مرة وحدة)
+     غير من بعد ما يكتب اسم الحساب بالضبط ويعلم «تحققت من الهوية».
+     كلمة السر الأصلية عمرها ما كتتشاف ولا كتتخزن (غير الهاش).
+     القديمة كتحرق، الجلسات كتسد، والدخول بالمؤقتة كيفرض التبديل. */
   async adminResetPassword(args, ctx) {
     const accountId = idField(args, 'accountId');
-    const newPassword = passwordField(args, 'newPassword');
-    await requireAdmin(args, ctx);
+    const admin = await requireAdmin(args, ctx);
     const target = await getAccountOrFail(accountId);
+    if (target.id === admin.id) fail('ما تقدرش تصايب كلمة مؤقتة لحسابك انت');
+    if (target.status !== 'active') fail('هاد الحساب ماشي مفعل، فعلو أولا');
+    if (args.identityVerified !== true) {
+      fail('خاص تعلم «تحققت من هوية صاحب الحساب» قبل ما تصايب كلمة مؤقتة');
+    }
+    if (typeof args.confirmName !== 'string' || args.confirmName.trim() !== target.name) {
+      fail('كتب اسم الحساب بالضبط كيف ما هو باش تأكد الاسترجاع');
+    }
+    const part = () => crypto.randomBytes(2).toString('hex').toUpperCase();
+    const tempPassword = `Tmp-${part()}-${part()}`;
+    const expiresAt = Date.now() + 15 * 60 * 1000;
     await store.updateAccount(target.id, {
-      password_hash: hashPass(newPassword), failed_attempts: 0, locked_until: null,
+      // القديمة كتحرق: حتى واحد ما يدخل بيها من دابا.
+      password_hash: hashPass(crypto.randomBytes(32).toString('hex')),
+      temp_password_hash: hashPass(tempPassword),
+      temp_expires_at: expiresAt,
+      must_change_password: true,
+      password_notice_at: Date.now(),
+      password_notice_by: admin.name,
+      failed_attempts: 0, locked_until: null,
     });
     await store.deleteAccountSessions(target.id);
-    return { ok: true };
+    // الحدث في سجل التدقيق الثابت ديال مكتب صاحب الحساب.
+    const targetOffice = await officeOf(target);
+    const ws = await loadWs(targetOffice.ownerId);
+    audit(ws, admin, { ownerId: targetOffice.ownerId, myRole: 'admin' },
+      'صايب كلمة سر مؤقتة للاسترجاع', 'حساب', target.id,
+      `${target.name} (${target.username}) — كتسالي في 15 دقيقة`);
+    await store.saveWorkspace(targetOffice.ownerId, ws);
+    // المؤقتة كتبان مرة وحدة للمدير باش يوصلها لصاحبها.
+    return { ok: true, tempPassword, expiresAt };
   },
 
   async adminDeleteAccount(args, ctx) {
@@ -1512,7 +1963,8 @@ const actions = {
     values.name = composed || values.name;
     if (!values.name) fail('خاص اسم الموكّل');
     return mutateWs(ownerId, (ws) => {
-      if (id) { Object.assign(ownClient(ws, id), values);
+      if (id) { guardClient(ws, office, account, id);
+        Object.assign(ownClient(ws, id), values);
         audit(ws, account, office, 'بدل', 'موكّل', id, values.name); return { id }; }
       const newId = ws.nextIds.clients++;
       ws.clients.push({ id: newId, ...values });
@@ -1565,12 +2017,26 @@ const actions = {
     values.caseYear = values.caseYear || parsed.caseYear;
     values.caseNumber = composeCaseNumber(values.caseSeq, values.caseCode, values.caseYear, values.caseNumber);
     const { account, office, ownerId } = await requireOffice(args, ctx);
+    const assignedArg = args.assignedToId === undefined
+      ? undefined : idField(args, 'assignedToId', { nullable: true });
+    if (assignedArg && !office.members.some((m) => m.id === assignedArg)) {
+      fail('هاد العضو ما كاينش في فريق المكتب');
+    }
     return mutateWs(ownerId, (ws) => {
       ownClient(ws, values.clientId);
-      if (id) { Object.assign(ownCase(ws, id), values);
-        audit(ws, account, office, 'بدل', 'ملف', id, values.subject); return { id }; }
+      if (id) {
+        guardCase(ws, office, account, id);
+        const row = ownCase(ws, id);
+        Object.assign(row, values);
+        // الإسناد قرار مول المكتب وحدو؛ الكاتب ما يعاودش يسند راسو ولا غيرو.
+        if (office.isOwner && assignedArg !== undefined) row.assignedToId = assignedArg;
+        audit(ws, account, office, 'بدل', 'ملف', id, values.subject); return { id };
+      }
       const newId = ws.nextIds.cases++;
-      ws.cases.push({ id: newId, ...values, updates: [], shareToken: '', archived: false, archivedAt: null });
+      ws.cases.push({ id: newId, ...values, updates: [], shareToken: '', archived: false, archivedAt: null,
+        // الكاتب ملي يصايب ملف كيتسند ليه نيشان باش يقدر يخدم عليه.
+        assignedToId: isRestricted(office) ? account.id
+          : office.isOwner && assignedArg !== undefined ? assignedArg : null });
       audit(ws, account, office, 'زاد', 'ملف', newId, values.subject);
       return { id: newId };
     });
@@ -1594,6 +2060,7 @@ const actions = {
     const archived = boolField(args, 'archived');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, id);
       const c = ownCase(ws, id);
       audit(ws, account, office, archived ? 'سد الملف (انتهاء)' : 'رجع الملف للنشيطة', 'ملف', id, c.subject);
       c.archived = archived;
@@ -1611,6 +2078,7 @@ const actions = {
     const note = strField(args, 'note', { max: 1000, def: '' });
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, caseId);
       const c = ownCase(ws, caseId);
       if (!Array.isArray(c.updates)) c.updates = [];
       const id = ws.nextIds.caseUpdates++;
@@ -1624,6 +2092,7 @@ const actions = {
     const id = idField(args, 'id');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, caseId);
       const c = ownCase(ws, caseId);
       c.updates = (c.updates || []).filter((u) => u.id !== id);
       return { ok: true };
@@ -1634,14 +2103,24 @@ const actions = {
   async setCaseShare(args, ctx) {
     const caseId = idField(args, 'caseId');
     const mode = enumField(args, 'mode', ['create', 'revoke'], 'create');
-    const { ownerId } = await requireOffice(args, ctx);
+    const { account, office, ownerId } = await requireOffice(args, ctx);
     if (mode === 'revoke') {
-      await mutateWs(ownerId, (ws) => { ownCase(ws, caseId).shareToken = ''; return { ok: true }; });
+      await mutateWs(ownerId, (ws) => {
+        guardCase(ws, office, account, caseId);
+        ownCase(ws, caseId).shareToken = '';
+        audit(ws, account, office, 'لغى رابط الموكّل', 'ملف', caseId, '');
+        return { ok: true };
+      });
       await store.deleteCaseShares(ownerId, [caseId]);
       return { ok: true, token: '' };
     }
     const token = crypto.randomBytes(32).toString('base64url');
-    await mutateWs(ownerId, (ws) => { ownCase(ws, caseId).shareToken = token; return { ok: true }; });
+    await mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, caseId);
+      ownCase(ws, caseId).shareToken = token;
+      audit(ws, account, office, 'صايب رابط الموكّل', 'ملف', caseId, '');
+      return { ok: true };
+    });
     await store.setCaseShare(sha(token), ownerId, caseId);
     return { ok: true, token };
   },
@@ -1659,6 +2138,9 @@ const actions = {
     };
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, values.caseId);
+      if (id) guardCase(ws, office, account,
+        own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك').caseId);
       ownCase(ws, values.caseId);
       audit(ws, account, office, id ? 'بدل' : 'زاد', 'جلسة', id, values.date);
       if (id) {
@@ -1675,7 +2157,8 @@ const actions = {
     const id = idField(args, 'id');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
-      own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك');
+      guardCase(ws, office, account,
+        own(ws.sessions, id, 'هاد الجلسة ما كايناش في حسابك').caseId);
       ws.sessions = ws.sessions.filter((s) => s.id !== id);
       return { ok: true };
     });
@@ -1691,6 +2174,9 @@ const actions = {
     };
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, values.caseId);
+      if (id) guardCase(ws, office, account,
+        own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك').caseId);
       ownCase(ws, values.caseId);
       if (id) {
         Object.assign(own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك'), values);
@@ -1706,7 +2192,8 @@ const actions = {
     const id = idField(args, 'id');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
-      own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك');
+      guardCase(ws, office, account,
+        own(ws.documents, id, 'هاد الوثيقة ما كايناش في حسابك').caseId);
       ws.documents = ws.documents.filter((d) => d.id !== id);
       return { ok: true };
     });
@@ -1728,13 +2215,19 @@ const actions = {
     if (values.assigneeId && !office.members.some((m) => m.id === values.assigneeId)) {
       fail('هاد العضو ما كاينش في فريق المكتب');
     }
+    if (isRestricted(office)) values.assigneeId = account.id;
     return mutateWs(ownerId, (ws) => {
-      if (values.caseId) ownCase(ws, values.caseId);
+      if (values.caseId) { guardCase(ws, office, account, values.caseId); ownCase(ws, values.caseId); }
       if (id) {
         const task = own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+        if (task.caseId) guardCase(ws, office, account, task.caseId);
         if (!office.isOwner && task.assigneeId && task.assigneeId !== account.id &&
             task.createdById !== account.id) {
-          fail('هاد المهمة مسندة لعضو آخر، غير مول المكتب ولا صاحبها يبدلها');
+          fail('هاد المهمة مسندة لعضو آخر، غير مول المكتب ولا صاحبها يبدلها', 403);
+        }
+        if (isRestricted(office) && task.assigneeId !== account.id &&
+            !(task.caseId && assignedCaseIds(ws, account.id).has(task.caseId))) {
+          fail('هاد المهمة ماشي مسندة ليك', 403);
         }
         Object.assign(task, values);
         if (!values.done) { task.doneById = null; task.doneAt = null; task.doneNote = ''; }
@@ -1755,8 +2248,13 @@ const actions = {
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       const task = own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+      if (task.caseId) guardCase(ws, office, account, task.caseId);
       if (!office.isOwner && task.assigneeId && task.assigneeId !== account.id) {
-        fail('هاد المهمة مسندة لعضو آخر، هو اللي يعلمها سالات');
+        fail('هاد المهمة مسندة لعضو آخر، هو اللي يعلمها سالات', 403);
+      }
+      if (isRestricted(office) && task.assigneeId !== account.id &&
+          !(task.caseId && assignedCaseIds(ws, account.id).has(task.caseId))) {
+        fail('هاد المهمة ماشي مسندة ليك', 403);
       }
       task.done = done;
       task.doneById = done ? account.id : null;
@@ -1771,8 +2269,9 @@ const actions = {
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       const task = own(ws.tasks, id, 'هاد المهمة ما كايناش في حسابك');
+      if (task.caseId) guardCase(ws, office, account, task.caseId);
       if (!office.isOwner && task.createdById !== account.id) {
-        fail('غير مول المكتب ولا اللي كتب المهمة يقدر يحيدها');
+        fail('غير مول المكتب ولا اللي كتب المهمة يقدر يحيدها', 403);
       }
       ws.tasks = ws.tasks.filter((t) => t.id !== id);
       return { ok: true };
@@ -1809,6 +2308,8 @@ const actions = {
 
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      if (p.caseId) guardCase(ws, office, account, p.caseId);
+      else if (p.clientId && !p.newCaseSubject) guardClient(ws, office, account, p.clientId);
       let clientId = p.clientId;
       if (clientId) {
         ownClient(ws, clientId);
@@ -1830,6 +2331,7 @@ const actions = {
           id: caseId, clientId, subject: p.newCaseSubject, caseNumber: '',
           caseSeq: '', caseCode: '', caseYear: '', updates: [], shareToken: '',
           court: p.newCaseCourt, opponent: '', opponentLawyer: '', officeNumber: '', chamber: '', judge: '', stage: 'ابتدائي', caseType: 'مدني', status: 'open', notes: '', archived: false, archivedAt: null,
+          assignedToId: isRestricted(office) ? account.id : null,
         });
       }
       const id = ws.nextIds.files++;
@@ -1859,6 +2361,8 @@ const actions = {
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       const file = own(ws.files, id, 'هاد الوثيقة ما كايناش في حسابك');
+      guardLinked(ws, office, account, file.caseId, file.clientId);
+      guardLinked(ws, office, account, values.caseId, values.clientId);
       ownClient(ws, values.clientId);
       if (values.caseId && ownCase(ws, values.caseId).clientId !== values.clientId) {
         fail('هاد القضية ما ديال هاد الموكّل');
@@ -1898,16 +2402,32 @@ const actions = {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad');
     } catch { fail('بيانات الوثيقة ما صحيحةش، عاود عمرها'); }
     const { account, office, ownerId } = await requireOffice(args, ctx);
+    const finalizedArg = args.finalized === undefined
+      ? undefined : boolField(args, 'finalized');
     return mutateWs(ownerId, (ws) => {
       if (values.clientId) ownClient(ws, values.clientId);
       if (values.caseId) ownCase(ws, values.caseId);
-      const withTime = { ...values, updatedAt: Date.now() };
+      guardLinked(ws, office, account, values.caseId, values.clientId);
       if (id) {
-        Object.assign(own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك'), withTime);
+        const doc = own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك');
+        guardLinked(ws, office, account, doc.caseId, doc.clientId);
+        if (isRestricted(office) && doc.finalized) {
+          fail('هاد الوثيقة واجدة ومسدودة من مول المكتب، ما تقدرش تبدلها', 403);
+        }
+        if (!office.isOwner && finalizedArg !== undefined &&
+            finalizedArg !== !!doc.finalized) {
+          fail('غير مول المكتب يقدر يسد الوثيقة «واجدة» ولا يحلها', 403);
+        }
+        Object.assign(doc, values, { updatedAt: Date.now() });
+        if (office.isOwner && finalizedArg !== undefined) doc.finalized = finalizedArg;
         return { id };
       }
+      if (!office.isOwner && finalizedArg) {
+        fail('غير مول المكتب يقدر يسد الوثيقة «واجدة»', 403);
+      }
       const newId = ws.nextIds.savedDocuments++;
-      ws.savedDocuments.push({ id: newId, ...withTime });
+      ws.savedDocuments.push({ id: newId, ...values, updatedAt: Date.now(),
+        finalized: office.isOwner ? !!finalizedArg : false });
       return { id: newId };
     });
   },
@@ -1916,7 +2436,11 @@ const actions = {
     const id = idField(args, 'id');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
-      own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك');
+      const doc = own(ws.savedDocuments, id, 'هاد الوثيقة ما كايناش في حسابك');
+      guardLinked(ws, office, account, doc.caseId, doc.clientId);
+      if (isRestricted(office) && doc.finalized) {
+        fail('هاد الوثيقة واجدة ومسدودة من مول المكتب، ما تقدرش تحيدها', 403);
+      }
       audit(ws, account, office, 'مسح', 'وثيقة محفوظة', id, '');
       ws.savedDocuments = ws.savedDocuments.filter((d) => d.id !== id);
       return { ok: true };
@@ -1929,10 +2453,12 @@ const actions = {
     const cin = strField(args, 'cin', { max: 30, def: '' }).trim().toUpperCase();
     const ice = strField(args, 'ice', { max: 30, def: '' }).trim();
     const excludeClientId = idField(args, 'excludeClientId', { nullable: true });
-    const { ownerId } = await requireOffice(args, ctx);
+    const { account, office, ownerId } = await requireOffice(args, ctx);
     const ws = await loadWs(ownerId);
+    const scopeClients = isRestricted(office) ? assignedClientIds(ws, account.id) : null;
     const matches = [];
     for (const c of ws.clients) {
+      if (scopeClients && !scopeClients.has(c.id)) continue;
       if (excludeClientId && c.id === excludeClientId) continue;
       const reasons = [];
       if (name && normName(c.name) === name) reasons.push('نفس الاسم');
@@ -1957,6 +2483,9 @@ const actions = {
     if (!values.confirmed) fail('خاص المحامي يأكد تاريخ الأجل بنفسو قبل ما يتسجل');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, values.caseId);
+      if (id) guardCase(ws, office, account,
+        own(ws.deadlines, id, 'هاد الأجل ما كاينش').caseId);
       ownCase(ws, values.caseId);
       if (id) {
         const d = own(ws.deadlines, id, 'هاد الأجل ما كاينش');
@@ -1977,6 +2506,7 @@ const actions = {
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
       const d = own(ws.deadlines, id, 'هاد الأجل ما كاينش');
+      guardCase(ws, office, account, d.caseId);
       d.done = done; d.doneAt = done ? Date.now() : null; d.doneById = done ? account.id : null;
       audit(ws, account, office, done ? 'علم الأجل تدار' : 'رجع الأجل', 'أجل', id, `${d.kind} ${d.date}`);
       return { ok: true };
@@ -2006,6 +2536,9 @@ const actions = {
     if (values.date && !/^\d{4}-\d{2}-\d{2}$/.test(values.date)) fail('خاص التاريخ يكون صحيح');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardCase(ws, office, account, values.caseId);
+      if (id) guardCase(ws, office, account,
+        own(ws.procedures, id, 'هاد الإجراء ما كاينش').caseId);
       ownCase(ws, values.caseId);
       if (id) { Object.assign(own(ws.procedures, id, 'هاد الإجراء ما كاينش'), values);
         audit(ws, account, office, 'بدل', 'إجراء', id, values.kind); return { id }; }
@@ -2019,7 +2552,8 @@ const actions = {
     const id = idField(args, 'id');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
-      own(ws.procedures, id, 'هاد الإجراء ما كاينش');
+      guardCase(ws, office, account,
+        own(ws.procedures, id, 'هاد الإجراء ما كاينش').caseId);
       audit(ws, account, office, 'مسح', 'إجراء', id, '');
       ws.procedures = ws.procedures.filter((d) => d.id !== id);
       return { ok: true };
@@ -2041,6 +2575,11 @@ const actions = {
     if (values.signature && !values.signature.startsWith('data:image/')) fail('التوقيع ما صحيحش');
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      guardLinked(ws, office, account, values.caseId, values.clientId);
+      if (id) {
+        const old = own(ws.originals, id, 'هاد الأصل ما كاينش');
+        guardLinked(ws, office, account, old.caseId, old.clientId);
+      }
       ownClient(ws, values.clientId);
       if (values.caseId) ownCase(ws, values.caseId);
       if (id) { Object.assign(own(ws.originals, id, 'هاد الأصل ما كاينش'), values);
@@ -2155,18 +2694,37 @@ const actions = {
     const detail = strField(args, 'detail', { max: 200, def: '' });
     const { account, office, ownerId } = await requireOffice(args, ctx);
     return mutateWs(ownerId, (ws) => {
+      if (entityId && entity === 'ملف') guardCase(ws, office, account, entityId);
+      if (entityId && entity === 'موكّل') guardClient(ws, office, account, entityId);
       audit(ws, account, office, 'شاف', entity, entityId, detail);
       return { ok: true };
     });
   },
 
   /* ---------- تصدير/استرجاع/نسخ يومية ---------- */
+  async backupNow(args, ctx) {
+    const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    const ws = await loadWs(ownerId);
+    const date = new Date().toISOString().slice(0, 10);
+    await store.upsertOfficeBackup(ownerId, date, snapshotData(ws));
+    snapshotCache.set(ownerId, date);
+    audit(ws, account, office, 'صايب نسخة احتياطية', 'بيانات المكتب', null, date);
+    await store.saveWorkspace(ownerId, ws);
+    return { ok: true, date, backups: await mergedBackupList(ownerId, ws) };
+  },
+  async backupList(args, ctx) {
+    const { ownerId } = await requireOfficeOwner(args, ctx);
+    const ws = await loadWs(ownerId);
+    return { backups: await mergedBackupList(ownerId, ws) };
+  },
   async exportData(args, ctx) {
     const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
     const ws = await loadWs(ownerId);
     const pin = typeof args.pin === 'string' ? args.pin : '';
     const includeFees = ws.fees.pinHash ? checkPass(pin, ws.fees.pinHash) : true;
     const { fees, backups, ...rest } = ws;
+    audit(ws, account, office, 'صدّر نسخة', 'بيانات المكتب', null, '');
+    await store.saveWorkspace(ownerId, ws);
     return { exportedAt: Date.now(), office: office.ownerName,
       data: { ...rest, fees: includeFees
         ? { enabled: fees.enabled, entries: fees.entries, expenses: fees.expenses || [], clientFunds: fees.clientFunds || [] }
@@ -2174,6 +2732,9 @@ const actions = {
   },
   async importData(args, ctx) {
     const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    if (args.confirmWord !== 'استرجاع') {
+      fail('باش تسترجع خاص تكتب كلمة «استرجاع» بالضبط، حيث البيانات الحالية غادي تتبدل');
+    }
     const raw = args.data;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('ملف الاسترجاع ما صحيحش');
     const current = await loadWs(ownerId);
@@ -2190,12 +2751,22 @@ const actions = {
   async restoreDailyBackup(args, ctx) {
     const date = strField(args, 'date', { max: 10, def: '' });
     const { account, office, ownerId } = await requireOfficeOwner(args, ctx);
+    if (args.confirmWord !== 'استرجاع') {
+      fail('باش تسترجع خاص تكتب كلمة «استرجاع» بالضبط، حيث البيانات الحالية غادي تتبدل');
+    }
     const current = await loadWs(ownerId);
-    const backup = (current.backups || []).find((b) => b.date === date);
+    // النسخة الكاملة من الجدول أولا (بالوثائق)، والقديمة في workspace fallback.
+    const tableBackup = await store.getOfficeBackup(ownerId, date);
+    const backup = tableBackup || (current.backups || []).find((b) => b.date === date);
     if (!backup) fail('هاد النسخة اليومية ما كايناش');
-    const filesById = new Map((current.files || []).map((f) => [f.id, f]));
-    const restoredFiles = (backup.data.filesMeta || [])
-      .map((f) => filesById.get(f.id)).filter(Boolean);
+    let restoredFiles;
+    if (tableBackup) {
+      restoredFiles = backup.data.files || [];
+    } else {
+      const filesById = new Map((current.files || []).map((f) => [f.id, f]));
+      restoredFiles = (backup.data.filesMeta || [])
+        .map((f) => filesById.get(f.id)).filter(Boolean);
+    }
     const { ws } = normalizeWs({ ...backup.data, v: 2, files: restoredFiles,
       fees: { ...backup.data.fees, pinHash: current.fees.pinHash, enabled: current.fees.enabled } });
     ws.audit = current.audit || [];
@@ -2363,7 +2934,11 @@ async function handleLegacy(req, res, p) {
 
   const me = await legacyCurrentUser(req);
   if (!me) return send(res, 401, { error: 'خاصك تدخل' });
+  if (me.must_change_password && p !== '/api/logout') {
+    return send(res, 403, { error: 'خاص تبدل كلمة السر ديالك أولا عاد تكمل الخدمة' });
+  }
   const meOffice = await officeOf(me); // العضو كيخدم على مكتب مول الفريق
+  setAuditActor(me, meOffice);
 
   if (p === '/api/admin/users' && req.method === 'GET') {
     if (!isAdminAccount(me)) return send(res, 403, { error: 'غير المدير' });
@@ -2394,14 +2969,10 @@ async function handleLegacy(req, res, p) {
     }
     if (action === 'delete') await store.deleteAccount(id);
     if (action === 'reset') {
-      const b = await readBody(req);
-      if (!b.password || String(b.password).length < 6) {
-        return send(res, 400, { error: 'كلمة سر جديدة من 6 حروف على الأقل' });
-      }
-      await store.updateAccount(id, {
-        password_hash: hashPass(String(b.password)), failed_attempts: 0, locked_until: null,
+      // تسدات: الاسترجاع غير بالكلمة المؤقتة مع تأكيد الهوية والاسم.
+      return send(res, 403, {
+        error: 'استرجاع كلمة السر كيدار من إدارة الحسابات بالكلمة المؤقتة وتأكيد الهوية',
       });
-      await store.deleteAccountSessions(id);
     }
     return send(res, 200, { ok: true });
   }
@@ -2412,17 +2983,24 @@ async function handleLegacy(req, res, p) {
     const id = rec[2] ? Number(rec[2]) : null;
     if (req.method === 'GET' && !id) {
       const ws = await loadWs(meOffice.ownerId);
+      // نفس صلاحيات الكاتب في الطرق القديمة: غير المسند ليه.
+      const restricted = isRestricted(meOffice);
+      const myCases = restricted ? assignedCaseIds(ws, me.id) : null;
+      const myClients = restricted ? assignedClientIds(ws, me.id) : null;
       let items;
       if (kind === 'clients') {
-        items = ws.clients.map((c) => ({
+        items = ws.clients.filter((c) => !restricted || myClients.has(c.id)).map((c) => ({
           id: c.id, name: c.name, phone: c.phone, notes: c.notes,
           firstName: c.firstName, lastName: c.lastName, cin: c.cin, address: c.address,
         }));
-      } else if (kind === 'cases') items = ws.cases.map((c) => legacyCaseOut(ws, c));
+      } else if (kind === 'cases') items = ws.cases.filter((c) => !restricted || myCases.has(c.id)).map((c) => legacyCaseOut(ws, c));
       else if (kind === 'tasks') {
-        items = ws.tasks.map((t) => ({ id: t.id, title: t.title, date: t.date, done: t.done }));
+        items = ws.tasks.filter((t) => !restricted || t.assigneeId === me.id ||
+          (t.caseId && myCases.has(t.caseId)))
+          .map((t) => ({ id: t.id, title: t.title, date: t.date, done: t.done }));
       } else {
-        items = ws.files.map((f) => ({
+        items = ws.files.filter((f) => !restricted ||
+          (f.caseId && myCases.has(f.caseId)) || myClients.has(f.clientId)).map((f) => ({
           id: f.id, clientId: f.clientId, name: f.fileName || f.title,
           dataUrl: `data:${f.contentType};base64,${f.dataBase64}`,
         }));
@@ -2437,6 +3015,7 @@ async function handleLegacy(req, res, p) {
       const result = await mutateWs(meOffice.ownerId, (ws) => {
         if (kind === 'clients') {
           if (id) {
+            guardClient(ws, meOffice, me, id);
             const c = ws.clients.find((x) => x.id === id);
             if (!c) return null;
             for (const k of ['name', 'phone', 'notes', 'firstName', 'lastName', 'cin', 'address']) {
@@ -2455,6 +3034,7 @@ async function handleLegacy(req, res, p) {
           const court = b.courtType && b.court && !str(b.court).includes(str(b.courtType))
             ? `المحكمة ${str(b.courtType)} بـ${str(b.court)}` : str(b.court) || str(b.courtType);
           if (id) {
+            guardCase(ws, meOffice, me, id);
             const c = ws.cases.find((x) => x.id === id);
             if (!c) return null;
             if (b.clientId !== undefined) c.clientId = intOrNull(b.clientId) || c.clientId;
@@ -2476,6 +3056,7 @@ async function handleLegacy(req, res, p) {
             updates: [], shareToken: '',
             court, opponent: '', caseType: 'مدني',
             status: 'open', archived: false, archivedAt: null, notes: str(b.notes),
+            assignedToId: isRestricted(meOffice) ? me.id : null,
           });
           legacySyncCaseChildren(ws, newId, b);
           return { ok: true, id: newId };
@@ -2484,6 +3065,10 @@ async function handleLegacy(req, res, p) {
           if (id) {
             const t = ws.tasks.find((x) => x.id === id);
             if (!t) return null;
+            if (isRestricted(meOffice) && t.assigneeId !== me.id &&
+                !(t.caseId && assignedCaseIds(ws, me.id).has(t.caseId))) {
+              fail('هاد المهمة ماشي مسندة ليك', 403);
+            }
             if (b.title !== undefined) t.title = str(b.title);
             if (b.date !== undefined) t.date = str(b.date);
             if (b.done !== undefined) t.done = !!b.done;
@@ -2493,7 +3078,7 @@ async function handleLegacy(req, res, p) {
           ws.tasks.push({
             id: newId, title: str(b.title), date: str(b.date), time: '', place: '',
             caseId: null, notes: '', done: !!b.done,
-            assigneeId: null, createdById: me.id,
+            assigneeId: isRestricted(meOffice) ? me.id : null, createdById: me.id,
             doneById: b.done ? me.id : null, doneAt: b.done ? Date.now() : null, doneNote: '',
           });
           return { ok: true, id: newId };
@@ -2503,11 +3088,16 @@ async function handleLegacy(req, res, p) {
         if (id) {
           const f = ws.files.find((x) => x.id === id);
           if (!f) return null;
+          guardLinked(ws, meOffice, me, f.caseId, f.clientId);
+          if (b.clientId !== undefined) {
+            guardLinked(ws, meOffice, me, f.caseId, intOrNull(b.clientId) || f.clientId);
+          }
           if (b.clientId !== undefined) f.clientId = intOrNull(b.clientId) || f.clientId;
           if (b.name !== undefined) { f.title = str(b.name); f.fileName = str(b.name); }
           if (parsed) Object.assign(f, parsed);
           return { ok: true };
         }
+        if (b.clientId) guardClient(ws, meOffice, me, intOrNull(b.clientId) || 0);
         const newId = ws.nextIds.files++;
         ws.files.push({
           id: newId, clientId: intOrNull(b.clientId) || 0, caseId: null,
@@ -2523,22 +3113,29 @@ async function handleLegacy(req, res, p) {
       return send(res, 200, result);
     }
     if (req.method === 'DELETE' && id) {
-      if (kind === 'uploads' && !meOffice.isOwner) {
-        return send(res, 403, { error: 'حذف وثائق الأرشيف غير لمول المكتب' });
+      if ((kind === 'uploads' || kind === 'clients' || kind === 'cases') && !meOffice.isOwner) {
+        return send(res, 403, { error: 'الحذف غير لمول المكتب (المحامي)' });
       }
       const done = await mutateWs(meOffice.ownerId, (ws) => {
         try {
           if (kind === 'clients') deleteClientFromWs(ws, id);
           else if (kind === 'cases') deleteCaseFromWs(ws, id);
           else if (kind === 'tasks') {
-            if (!ws.tasks.some((t) => t.id === id)) return false;
+            const t = ws.tasks.find((x) => x.id === id);
+            if (!t) return false;
+            if (!meOffice.isOwner && t.createdById !== me.id) {
+              fail('غير مول المكتب ولا اللي كتب المهمة يقدر يحيدها', 403);
+            }
             ws.tasks = ws.tasks.filter((t) => t.id !== id);
           } else {
             if (!ws.files.some((f) => f.id === id)) return false;
             ws.files = ws.files.filter((f) => f.id !== id);
           }
           return true;
-        } catch { return false; }
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 403) throw e;
+          return false;
+        }
       });
       if (!done) return send(res, 404, { error: 'ما كاينش' });
       return send(res, 200, { ok: true });
@@ -2555,6 +3152,25 @@ module.exports = async (req, res) => {
       return send(res, 500, { error: 'DATABASE_URL ما مضبوطاش في إعدادات الاستضافة' });
     }
     await ensureTables();
+    if (p === '/api/cron/daily-backup') {
+      // Vercel Cron كل نهار مع 02:00 UTC. إلا CRON_SECRET مضبوط في
+      // إعدادات Vercel، خاص Authorization: Bearer بنفس السر (Vercel
+      // كيصيفطو بوحدو). مول المكتب خاصو يضبطو بنفسو في Vercel.
+      const secret = process.env.CRON_SECRET;
+      if (secret && req.headers.authorization !== `Bearer ${secret}`) {
+        return send(res, 401, { error: 'unauthorized' });
+      }
+      const date = new Date().toISOString().slice(0, 10);
+      const ownerIds = await store.listWorkspaceOwnerIds();
+      let count = 0;
+      for (const ownerId of ownerIds) {
+        const ws = await loadWs(ownerId);
+        await store.upsertOfficeBackup(ownerId, date, snapshotData(ws));
+        snapshotCache.set(ownerId, date);
+        count++;
+      }
+      return send(res, 200, { ok: true, date, count });
+    }
     if (p === '/api/actions') {
       if (req.method !== 'POST') return send(res, 405, { error: 'not found' });
       const body = await readBody(req);
@@ -2564,7 +3180,27 @@ module.exports = async (req, res) => {
       if (!Object.prototype.hasOwnProperty.call(actions, action)) {
         return send(res, 400, { error: 'هاد العملية ما كايناش' });
       }
-      const result = await actions[action](args, makeCtx(req, res));
+      // اللي خاصو يبدل كلمة السر: غير التبديل/الخروج/القراءة الخفيفة.
+      if (!['changeMyPassword', 'logout', 'getAll', 'login'].includes(action)) {
+        const sess = await store.sessionAccount(
+          (typeof args.token === 'string' && args.token) || cookieTokenOf(req));
+        if (sess && sess.must_change_password) {
+          return send(res, 403, {
+            error: 'خاص تبدل كلمة السر ديالك أولا عاد تكمل الخدمة',
+          });
+        }
+      }
+      const result = await auditCtx.run({ queue: [], actor: null }, async () => {
+        try {
+          const r = await actions[action](args, makeCtx(req, res));
+          await flushAuditQueue();
+          return r;
+        } catch (e) {
+          const c = auditCtx.getStore();
+          if (c) c.queue.length = 0;
+          throw e;
+        }
+      });
       return send(res, 200, result);
     }
     if (p === '/api/public/case') {
@@ -2598,7 +3234,11 @@ module.exports = async (req, res) => {
           .map((d) => d.name),
       });
     }
-    return await handleLegacy(req, res, p);
+    return await auditCtx.run({ queue: [], actor: null }, async () => {
+      const r = await handleLegacy(req, res, p);
+      await flushAuditQueue();
+      return r;
+    });
   } catch (e) {
     if (e instanceof ApiError) return send(res, e.status, { error: e.message });
     console.error(e);
