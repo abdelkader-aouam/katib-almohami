@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
     private static final String HOME = "https://dalil-almohami.vercel.app/";
     private static final int FILE_CHOOSER = 1001;
     private WebView web;
+    private boolean swUpdateTried = false;
     private ValueCallback<Uri[]> fileCallback;
     private LinearLayout errorBox;
 
@@ -142,7 +143,9 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        /* التطبيق خدام غير بالإنترنت: بلا كاش باش أي ديزاين جديد يوصل نيشان
+           وما يبقاش التيليفون شاد النسخة القديمة */
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
@@ -174,6 +177,14 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 errorBox.setVisibility(View.GONE);
                 CookieManager.getInstance().flush();
+                /* فرض تحديث الـService Worker مرة وحدة في كل فتح، باش ما يبقاش
+                   شاد ملفات الديزاين القديم */
+                if (!swUpdateTried && url != null && url.startsWith(HOME)) {
+                    swUpdateTried = true;
+                    view.evaluateJavascript(
+                        "if('serviceWorker' in navigator){navigator.serviceWorker.getRegistration()"
+                        + ".then(function(r){if(r)r.update();}).catch(function(){});}", null);
+                }
             }
         });
 
@@ -299,8 +310,20 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         checkForUpdate();
+        /* أول فتح بعد تثبيت/تحديث: مسح كاش HTTP القديم (بلا ما نمسو الكوكيز
+           ولا تسجيل الدخول) باش الديزاين الجديد يبان نيشان */
+        SharedPreferences appPrefs = getSharedPreferences("app", MODE_PRIVATE);
+        int vc = currentVersionCode();
+        if (appPrefs.getInt("lastVersionCode", 0) != vc) {
+            web.clearCache(true);
+            appPrefs.edit().putInt("lastVersionCode", vc).apply();
+        }
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(HOME);
+        else {
+            java.util.HashMap<String, String> headers = new java.util.HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            web.loadUrl(HOME, headers);
+        }
     }
 
     @Override
