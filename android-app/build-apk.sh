@@ -8,7 +8,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 BT="$TOOLS/sdk/build-tools/34.0.0"
 ANDROID_JAR="$TOOLS/sdk/platforms/android-34/android.jar"
 OUT="$HOME/workspace/your_files/dalil-almohami-app"
-mkdir -p build/classes "$OUT"
+mkdir -p build/classes "$OUT" ../public
 
 # مفتاح التوقيع: كيتولد مرة وحدة وكيبقى محفوظ هنا (ما يتبدلش باش التحديثات تتثبت فوق القديمة)
 if [ ! -f dalil.keystore ]; then
@@ -28,7 +28,7 @@ mkdir -p build/dex
 "$BT/aapt2" link -o build/base.apk -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 19 --version-name 2.3.5 \
+  --version-code 22 --version-name 2.5.0 \
   build/res.zip
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d build/classes \
   $(find src -name "*.java")
@@ -38,6 +38,7 @@ cd build && cp base.apk unsigned.apk && zip -q unsigned.apk -j dex/classes.dex &
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
 "$BT/apksigner" sign --ks dalil.keystore --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --out "$OUT/dalil-almohami.apk" build/aligned.apk
+cp "$OUT/dalil-almohami.apk" ../public/dalil-almohami.apk
 "$BT/apksigner" verify --verbose "$OUT/dalil-almohami.apk" | head -4
 "$BT/aapt2" dump badging "$OUT/dalil-almohami.apk" | head -6
 ls -lh "$OUT/dalil-almohami.apk"
