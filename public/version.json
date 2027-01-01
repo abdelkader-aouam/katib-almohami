@@ -1,6 +1,6 @@
 {
   "versionCode": 22,
-  "versionName": "2.6.0",
+  "versionName": "2.8.0",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "Baron Avocat 2.6.0: حمايات الوثائق والصلاحيات والسجل الثابت والنسخ الاحتياطي واسترجاع كلمة السر"
+  "notes": "Baron Avocat 2.8.0: إصلاحات تدقيق الأمان قبل أول محامي"
 }

@@ -1,4 +1,4 @@
-const CACHE = 'dalil-v32';
+const CACHE = 'dalil-v34';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/style.css', '/app.js', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/scales.webp', '/logo-baron-law.png'])));
   self.skipWaiting();
@@ -26,4 +26,43 @@ self.addEventListener('fetch', e => {
       })
       .catch(() => caches.match(e.request).then(hit => hit || caches.match('/')))
   );
+});
+
+/* Web Push: التنبيه كيوصل حتى والتطبيق مسدود (متصفح/PWA).
+   الـAPK (WebView) ما فيهش Web Push — عندو تنبيهات محلية،
+   والدفع من السيرفر ليه خاصو FCM من بعد. */
+self.addEventListener('push', e => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data ? e.data.text() : '' }; }
+  const title = data.title || 'تنبيه أجل — Baron Avocat';
+  e.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    dir: 'rtl', lang: 'ar',
+    tag: data.tag || 'deadline-alert',
+    renotify: true,
+    data: { url: data.url || '/?tab=deadlines' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/?tab=deadlines';
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const client of list) {
+      if ('focus' in client) { client.navigate(url); return client.focus(); }
+    }
+    return clients.openWindow(url);
+  }));
+});
+self.addEventListener('pushsubscriptionchange', e => {
+  // الاشتراك تبدل من المتصفح: كنعاودو الاشتراك بنفس المفتاح،
+  // والتطبيق كيسجلو في السيرفر ملي يتحل (زر تفعيل الإشعارات).
+  e.waitUntil((async () => {
+    try {
+      const old = e.oldSubscription;
+      if (!old) return;
+      await self.registration.pushManager.subscribe(old.options);
+    } catch { /* يتعاود من التطبيق */ }
+  })());
 });
