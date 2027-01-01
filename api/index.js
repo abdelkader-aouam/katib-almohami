@@ -273,6 +273,29 @@ async function ensureTables() {
         case_id INTEGER NOT NULL,
         created_at TIMESTAMPTZ DEFAULT now())`;
       await q`ALTER TABLE case_shares ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
+      // بوابة الموكّل: حسابات موكّلين منفصلة تماماً على حسابات المكتب،
+      // جلسات مهشية، وربط بمكتب+موكّل ما كيتفعل غير بموافقة المحامي.
+      await q`CREATE TABLE IF NOT EXISTS client_portal_accounts(
+        id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+        failed_attempts INTEGER NOT NULL DEFAULT 0, locked_until TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT now(), last_login_at TIMESTAMPTZ)`;
+      await q`CREATE TABLE IF NOT EXISTS client_portal_links(
+        id SERIAL PRIMARY KEY,
+        portal_account_id INTEGER NOT NULL REFERENCES client_portal_accounts(id) ON DELETE CASCADE,
+        owner_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        client_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        requested_at TIMESTAMPTZ DEFAULT now(), decided_at TIMESTAMPTZ, decided_by INTEGER,
+        UNIQUE(portal_account_id, owner_id, client_id))`;
+      await q`CREATE INDEX IF NOT EXISTS client_portal_links_owner ON client_portal_links(owner_id, status)`;
+      await q`CREATE TABLE IF NOT EXISTS client_portal_sessions(
+        token_hash TEXT PRIMARY KEY,
+        portal_account_id INTEGER NOT NULL REFERENCES client_portal_accounts(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ DEFAULT now(), last_seen TIMESTAMPTZ DEFAULT now())`;
+      await q`CREATE TABLE IF NOT EXISTS client_portal_attempts(
+        key_hash TEXT NOT NULL, at TIMESTAMPTZ DEFAULT now())`;
+      await q`CREATE INDEX IF NOT EXISTS client_portal_attempts_key_at ON client_portal_attempts(key_hash, at DESC)`;
     })().catch((e) => { tablesReady = null; throw e; });
   }
   await tablesReady;
@@ -294,6 +317,10 @@ function localLoad() {
   if (!Array.isArray(db.auditLog)) db.auditLog = [];
   if (!Array.isArray(db.officeBackups)) db.officeBackups = [];
   if (!Array.isArray(db.pushSubscriptions)) db.pushSubscriptions = [];
+  if (!Array.isArray(db.portalAccounts)) db.portalAccounts = [];
+  if (!Array.isArray(db.portalLinks)) db.portalLinks = [];
+  if (!Array.isArray(db.portalSessions)) db.portalSessions = [];
+  if (!Array.isArray(db.portalAttempts)) db.portalAttempts = [];
   if (!db.nextAccountId) {
     db.nextAccountId = db.accounts.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1;
   }
@@ -428,6 +455,7 @@ const store = {
     db.officeInvites = db.officeInvites.filter((x) => x.owner_id !== id);
     db.officeBackups = (db.officeBackups || []).filter((x) => x.owner_id !== id);
     db.pushSubscriptions = (db.pushSubscriptions || []).filter((x) => x.account_id !== id);
+    db.portalLinks = (db.portalLinks || []).filter((x) => x.owner_id !== id);
     delete db.workspaces[id];
     localSave(db);
   },
@@ -790,6 +818,158 @@ const store = {
       .map((x) => ({ id: x.id, accountId: x.account_id, provider: x.provider,
         endpoint: x.endpoint, keys: x.keys || {}, userAgent: x.user_agent || '' }));
   },
+  /* ---------- بوابة الموكّل ---------- */
+  async portalByPhone(phone) {
+    const q = getSql();
+    if (q) { const r = await q`SELECT * FROM client_portal_accounts WHERE phone=${phone}`; return r[0] || null; }
+    return localLoad().portalAccounts.find((a) => a.phone === phone) || null;
+  },
+  async portalById(id) {
+    const q = getSql();
+    if (q) { const r = await q`SELECT * FROM client_portal_accounts WHERE id=${id}`; return r[0] || null; }
+    return localLoad().portalAccounts.find((a) => a.id === id) || null;
+  },
+  async createPortalAccount({ name, phone, passwordHash }) {
+    const q = getSql();
+    if (q) {
+      try {
+        const r = await q`INSERT INTO client_portal_accounts(name,phone,password_hash)
+          VALUES(${name},${phone},${passwordHash}) RETURNING *`;
+        return r[0];
+      } catch (e) { if (e && e.code === '23505') fail('هاد الرقم مسجل ديجا، سجل الدخول بكلمة السر ديالك'); throw e; }
+    }
+    const db = localLoad();
+    if (db.portalAccounts.some((a) => a.phone === phone)) fail('هاد الرقم مسجل ديجا، سجل الدخول بكلمة السر ديالك');
+    const acc = { id: db.portalAccounts.reduce((m,a)=>Math.max(m,a.id||0),0)+1, name, phone,
+      password_hash: passwordHash, status: 'active', failed_attempts: 0, locked_until: null,
+      created_at: new Date().toISOString(), last_login_at: null };
+    db.portalAccounts.push(acc); localSave(db); return acc;
+  },
+  async updatePortalAccount(id, fields) {
+    const cols = ['failed_attempts','locked_until','last_login_at','status'].filter((c)=>c in fields);
+    if (!cols.length) return;
+    const q = getSql();
+    if (q) {
+      const sets = cols.map((c,i)=>`${c}=$${i+1}`).join(', ');
+      const vals = cols.map((c)=> (c==='locked_until'||c==='last_login_at') && fields[c] ? new Date(fields[c]).toISOString() : fields[c]);
+      await q.query(`UPDATE client_portal_accounts SET ${sets} WHERE id=$${cols.length+1}`, [...vals, id]);
+      return;
+    }
+    const db = localLoad(); const a = db.portalAccounts.find((x)=>x.id===id);
+    if (a) { for (const c of cols) a[c] = (c==='locked_until'||c==='last_login_at') && fields[c] ? new Date(fields[c]).toISOString() : fields[c]; localSave(db); }
+  },
+  async createPortalSession(portalId) {
+    const token = crypto.randomBytes(32).toString('hex');
+    const q = getSql();
+    if (q) await q`INSERT INTO client_portal_sessions(token_hash,portal_account_id) VALUES(${sha(token)},${portalId})`;
+    else { const db=localLoad(); const now=new Date().toISOString();
+      db.portalSessions.push({ token_hash: sha(token), portal_account_id: portalId, created_at: now, last_seen: now }); localSave(db); }
+    return token;
+  },
+  async portalSessionAccount(token) {
+    if (!token || typeof token !== 'string' || token.length > 200) return null;
+    const q = getSql(); let account=null, sess=null;
+    if (q) {
+      const r = await q`SELECT a.*, s.created_at AS session_created_at, s.last_seen AS session_last_seen
+        FROM client_portal_sessions s JOIN client_portal_accounts a ON a.id=s.portal_account_id
+        WHERE s.token_hash=${sha(token)}`;
+      account = r[0] || null; sess = account;
+    } else {
+      const db = localLoad(); const s = db.portalSessions.find((x)=>x.token_hash===sha(token));
+      if (s) { account = db.portalAccounts.find((a)=>a.id===s.portal_account_id)||null;
+        sess = { session_created_at: s.created_at, session_last_seen: s.last_seen }; }
+    }
+    if (!account || account.status !== 'active') return null;
+    const created = toMs(sess.session_created_at), seen = toMs(sess.session_last_seen) || created;
+    if (!created || Date.now()-created > SESSION_MAX_MS || Date.now()-seen > SESSION_IDLE_MS) {
+      await store.deletePortalSession(token); return null;
+    }
+    return account;
+  },
+  async deletePortalSession(token) {
+    if (!token) return;
+    const q = getSql();
+    if (q) { await q`DELETE FROM client_portal_sessions WHERE token_hash=${sha(token)}`; return; }
+    const db=localLoad(); db.portalSessions=db.portalSessions.filter((s)=>s.token_hash!==sha(token)); localSave(db);
+  },
+  async deletePortalSessions(portalId) {
+    const q = getSql();
+    if (q) { await q`DELETE FROM client_portal_sessions WHERE portal_account_id=${portalId}`; return; }
+    const db=localLoad(); db.portalSessions=db.portalSessions.filter((s)=>s.portal_account_id!==portalId); localSave(db);
+  },
+  async upsertPortalLink(portalId, ownerId, clientId) {
+    const q = getSql();
+    if (q) {
+      const r = await q`INSERT INTO client_portal_links(portal_account_id,owner_id,client_id,status)
+        VALUES(${portalId},${ownerId},${clientId},'pending')
+        ON CONFLICT(portal_account_id,owner_id,client_id) DO UPDATE SET
+          status=CASE WHEN client_portal_links.status='approved' THEN 'approved' ELSE 'pending' END,
+          requested_at=CASE WHEN client_portal_links.status='approved' THEN client_portal_links.requested_at ELSE now() END
+        RETURNING *`;
+      return r[0];
+    }
+    const db=localLoad();
+    let link = db.portalLinks.find((x)=>x.portal_account_id===portalId && x.owner_id===ownerId && x.client_id===clientId);
+    if (!link) {
+      link = { id: db.portalLinks.reduce((m,x)=>Math.max(m,x.id||0),0)+1, portal_account_id: portalId,
+        owner_id: ownerId, client_id: clientId, status: 'pending',
+        requested_at: new Date().toISOString(), decided_at: null, decided_by: null };
+      db.portalLinks.push(link);
+    } else if (link.status !== 'approved') { link.status='pending'; link.requested_at=new Date().toISOString(); }
+    localSave(db); return link;
+  },
+  async portalLinksForOwner(ownerId) {
+    const q = getSql();
+    if (q) return q`SELECT * FROM client_portal_links WHERE owner_id=${ownerId} ORDER BY id DESC`;
+    return localLoad().portalLinks.filter((x)=>x.owner_id===ownerId).sort((a,b)=>b.id-a.id);
+  },
+  async portalLinksForAccount(portalId) {
+    const q = getSql();
+    if (q) return q`SELECT * FROM client_portal_links WHERE portal_account_id=${portalId} ORDER BY id`;
+    return localLoad().portalLinks.filter((x)=>x.portal_account_id===portalId);
+  },
+  async portalLinkById(id) {
+    const q = getSql();
+    if (q) { const r=await q`SELECT * FROM client_portal_links WHERE id=${id}`; return r[0]||null; }
+    return localLoad().portalLinks.find((x)=>x.id===id)||null;
+  },
+  async setPortalLinkStatus(id, status, decidedBy) {
+    const q = getSql();
+    if (q) { await q`UPDATE client_portal_links SET status=${status}, decided_at=now(), decided_by=${decidedBy} WHERE id=${id}`; return; }
+    const db=localLoad(); const l=db.portalLinks.find((x)=>x.id===id);
+    if (l) { l.status=status; l.decided_at=new Date().toISOString(); l.decided_by=decidedBy; localSave(db); }
+  },
+  async findPortalOffice(codeHash) {
+    const q = getSql();
+    if (q) {
+      const r = await q`SELECT account_id FROM workspaces WHERE data->'clientPortal'->>'codeHash'=${codeHash} LIMIT 1`;
+      return r[0] ? r[0].account_id : null;
+    }
+    const db=localLoad();
+    for (const [id, data] of Object.entries(db.workspaces)) {
+      if (data && data.clientPortal && data.clientPortal.codeHash === codeHash) return Number(id);
+    }
+    return null;
+  },
+  // حد المحاولات: كيتسجل hash المفتاح (IP+رقم) بلا بيانات شخصية صريحة.
+  async portalAttempt(key, limit, windowMs) {
+    const keyHash = sha(key); const since = Date.now()-windowMs;
+    const q = getSql();
+    if (q) {
+      await q`DELETE FROM client_portal_attempts WHERE at < now() - interval '1 day'`;
+      const r = await q`SELECT COUNT(*)::int c FROM client_portal_attempts
+        WHERE key_hash=${keyHash} AND at > ${new Date(since).toISOString()}`;
+      if (r[0].c >= limit) return false;
+      await q`INSERT INTO client_portal_attempts(key_hash) VALUES(${keyHash})`;
+      return true;
+    }
+    const db=localLoad();
+    db.portalAttempts = db.portalAttempts.filter((x)=>toMs(x.at) > Date.now()-86400e3);
+    const count = db.portalAttempts.filter((x)=>x.key_hash===keyHash && toMs(x.at)>since).length;
+    if (count >= limit) { localSave(db); return false; }
+    db.portalAttempts.push({ key_hash: keyHash, at: new Date().toISOString() });
+    localSave(db); return true;
+  },
   async listWorkspaceOwnerIds() {
     const q = getSql();
     if (q) {
@@ -815,6 +995,8 @@ function emptyWs() {
     v: 2, _version: 0, idempotency: {}, clients: [], cases: [], sessions: [], documents: [], tasks: [],
     files: [], savedDocuments: [], deadlines: [], procedures: [], originals: [], audit: [], backups: [], notifications: [],
     // الأتعاب: خاصة بمول المكتب وحدو، مقفولة بـPIN، وما كترجعش في getAll.
+    officeIdentity: { name: '', logo: '', unlocked: false, codeHash: '', codeExpiresAt: null },
+    clientPortal: { codeHash: '' },
     fees: { enabled: false, pinHash: '', failed: 0, lockedUntil: null, entries: [], expenses: [], clientFunds: [] },
     nextIds: { clients: 1, cases: 1, sessions: 1, documents: 1, tasks: 1, files: 1, savedDocuments: 1, caseUpdates: 1, fees: 1, feePayments: 1, deadlines: 1, procedures: 1, originals: 1, audit: 1, feeExpenses: 1, clientFunds: 1, notifications: 1 },
   };
@@ -862,12 +1044,30 @@ function parseDataUrl(dataUrl) {
 // القديم (public/app.js): clients[{id,name,phone,notes}]
 // cases[{id,clientId,courtType,court,number,sessions:[تواريخ],checklist:[{label,done}],notes}]
 // tasks[{id,title,date,done}] uploads[{id,clientId,name,dataUrl}] nextId واحد.
+
+const LOGO_MAX_BYTES = 512 * 1024;
+function validOfficeLogo(v) {
+  const parsed = parseDataUrl(v);
+  if (!parsed || !['image/png','image/jpeg','image/webp'].includes(parsed.contentType)) return '';
+  const bytes = Buffer.from(parsed.dataBase64, 'base64');
+  if (!bytes.length || bytes.length > LOGO_MAX_BYTES) return '';
+  if (detectUploadType(bytes) !== parsed.contentType) return '';
+  return `data:${parsed.contentType};base64,${parsed.dataBase64}`;
+}
+function officeIdentityOf(ws) {
+  const id = ws && ws.officeIdentity && typeof ws.officeIdentity === 'object' ? ws.officeIdentity : {};
+  return { name: str(id.name).slice(0,80), logo: validOfficeLogo(id.logo), unlocked: !!id.unlocked };
+}
 function normalizeWs(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const isV2 = src.v === 2;
   const ws = emptyWs();
   ws._version = Number.isInteger(src._version) ? src._version : 0;
   ws.idempotency = src.idempotency && typeof src.idempotency==='object' && !Array.isArray(src.idempotency) ? src.idempotency : {};
+  const srcId = src.officeIdentity && typeof src.officeIdentity==='object' && !Array.isArray(src.officeIdentity) ? src.officeIdentity : {};
+  ws.officeIdentity = { name: str(srcId.name).slice(0,80), logo: validOfficeLogo(srcId.logo),
+    unlocked: !!srcId.unlocked, codeHash: str(srcId.codeHash), codeExpiresAt: toMs(srcId.codeExpiresAt) };
+  ws.clientPortal = { codeHash: str(src.clientPortal && src.clientPortal.codeHash) };
   const oldNext = intOrNull(src.nextId) || 1;
   const alloc = {};
   ws.nextIds.caseUpdates = Math.max(
@@ -1588,6 +1788,7 @@ function snapshotData(ws) {
   clone.audit = [];
   clone.backups = [];
   if (clone.fees) clone.fees.pinHash = '';
+  if (clone.clientPortal) clone.clientPortal.codeHash = ''; // كود QR ما يدخلش في النسخ
   return clone;
 }
 const snapshotCache = new Map(); // ownerId -> date (بلا استعلام في كل getAll)
@@ -1613,6 +1814,49 @@ async function mergedBackupList(ownerId, ws) {
 }
 const normName = (v) => String(v || '').trim().toLowerCase()
   .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+/* مطابقة الموكّل: السمية كيف في لاكارط ناسيونال، مع تطبيع الحركات
+   والهمزات وة/ه وى/ي واللكنات الفرنسية وترتيب الكلمات. المطابقة
+   بوحدها ما كتعطي حتى دخول — موافقة المحامي هي القفلة. */
+const normPortalName = (v) => String(v || '')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[\u064b-\u0652\u0670\u0640]/g, '')
+  .toLowerCase()
+  .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ء/g, '')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean).sort().join(' ');
+const normPortalPhone = (v) => {
+  let d = String(v || '').replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0)-0x660))
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0)-0x6f0)).replace(/\D/g, '');
+  if (d.startsWith('00212')) d = '0' + d.slice(5);
+  else if (d.startsWith('212') && d.length === 12) d = '0' + d.slice(3);
+  return d;
+};
+const portalTokenOf = (args, ctx) => {
+  const t = typeof args.portalToken === 'string' && args.portalToken.length <= 200 ? args.portalToken : '';
+  return t || (ctx && ctx.portalCookieToken) || '';
+};
+async function requirePortalAccount(args, ctx) {
+  const account = await store.portalSessionAccount(portalTokenOf(args, ctx));
+  if (!account) fail('خاص تسجل الدخول بحساب الموكّل أولا', 401);
+  return account;
+}
+// عرض الموكّل: قائمة بيضاء صريحة — بلا أتعاب، بلا ملاحظات داخلية،
+// بلا CIN/عنوان/هاتف، بلا تدقيق، بلا ملفات ناس آخرين.
+function portalCaseOut(ws, c) {
+  const today = new Date().toISOString().slice(0, 10);
+  const next = ws.sessions.filter((x) => x.caseId === c.id && !x.done && x.date >= today)
+    .sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))[0];
+  const updates = [...(c.updates || [])].sort((a,b)=>b.createdAt-a.createdAt);
+  return {
+    subject: c.subject, caseNumber: c.caseNumber, court: c.court,
+    caseType: c.caseType, stage: c.stage, status: c.archived ? 'closed' : c.status,
+    nextSessionDate: next ? next.date : (updates[0]?.nextSessionDate || ''),
+    nextSessionTime: next ? next.time : '',
+    nextSessionCourtroom: next ? next.courtroom : '',
+    latestUpdate: updates[0] ? { action: updates[0].action, createdAt: updates[0].createdAt } : null,
+    requestedDocuments: ws.documents.filter((d)=>d.caseId===c.id && d.status==='missing').map((d)=>d.name),
+  };
+}
 
 /* ---------- الآجال والتنبيهات: 7 أيام / 48 ساعة / 24 ساعة ----------
    المصادر: أجل الملف، الجلسات، الآجال القانونية، والمهام المسندة.
@@ -1889,19 +2133,19 @@ const actions = {
       return {
         ...base, locked: true, clients: [], cases: [], sessions: [],
         documents: [], tasks: [], files: [], savedDocuments: [], deadlines: [], procedures: [], originals: [], audit: [], backups: [], notifications: [],
-        feesEnabled: false, feesHasPin: false,
+        feesEnabled: false, feesHasPin: false, officeIdentity: { name:'', logo:'', unlocked:false }, clientPortal: { enabled:false, pendingCount:0 },
       };
     }
     if (account && !isAdminAccount(account) && subscriptionExpired(office.owner)) {
       return { ...base, locked:true, subscriptionExpired:true, subscriptionMessage:SUBSCRIPTION_EXPIRED_MSG,
-        clients:[],cases:[],sessions:[],documents:[],tasks:[],files:[],savedDocuments:[],deadlines:[],procedures:[],originals:[],audit:[],backups:[],notifications:[],feesEnabled:false,feesHasPin:false };
+        clients:[],cases:[],sessions:[],documents:[],tasks:[],files:[],savedDocuments:[],deadlines:[],procedures:[],originals:[],audit:[],backups:[],notifications:[],feesEnabled:false,feesHasPin:false, officeIdentity:{name:'',logo:'',unlocked:false}, clientPortal:{enabled:false,pendingCount:0} };
     }
     if (account.must_change_password) {
       // دخل بكلمة مؤقتة: حتى بيانات ما كتبان حتى يبدل كلمة السر.
       return {
         ...base, locked: false, clients: [], cases: [], sessions: [],
         documents: [], tasks: [], files: [], savedDocuments: [], deadlines: [], procedures: [], originals: [], audit: [], backups: [], notifications: [],
-        feesEnabled: false, feesHasPin: false,
+        feesEnabled: false, feesHasPin: false, officeIdentity: { name:'', logo:'', unlocked:false }, clientPortal: { enabled:false, pendingCount:0 },
       };
     }
     // توليد تنبيهات الآجال عند الفتح (الكرون كيديرها والتطبيق مسدود).
@@ -1971,6 +2215,11 @@ const actions = {
       // الأتعاب: غير علم التفعيل لمول المكتب؛ المبالغ ما كتخرجش من هنا أبداً.
       feesEnabled: office.isOwner && professionOf(account)==='lawyer' ? !!ws.fees?.enabled : false,
       feesHasPin: office.isOwner && professionOf(account)==='lawyer' ? !!ws.fees?.pinHash : false,
+      officeIdentity: officeIdentityOf(ws),
+      clientPortal: office.isOwner
+        ? { enabled: !!ws.clientPortal?.codeHash,
+            pendingCount: (await store.portalLinksForOwner(office.ownerId)).filter((l)=>l.status==='pending').length }
+        : { enabled: false, pendingCount: 0 },
     };
   },
 
@@ -2020,6 +2269,217 @@ const actions = {
   },
 
   /* ---------- المكتب والفريق ---------- */
+
+  /* هوية المكتب (إضافة مدفوعة 1000 درهم): مول التطبيق كيولد كود
+     لمكتب معين من بعد الخلاص، الكود مربوط بداك المكتب بوحدو،
+     استعمال واحد، وكيتحفظ غير الهاش ديالو في workspace المكتب. */
+  async adminGenerateIdentityCode(args, ctx) {
+    await requireAdmin(args, ctx);
+    const targetId = intOrNull(args.accountId);
+    if (!targetId) fail('خاص تختار المكتب');
+    const target = await getAccountOrFail(targetId);
+    if (await store.membershipOf(targetId)) fail('هاد الحساب عضو في مكتب آخر، الكود كيتصايب لمول المكتب');
+    const part = () => crypto.randomBytes(3).toString('hex').toUpperCase();
+    const code = `ID-${part()}-${part()}`;
+    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    await mutateWs(targetId, (ws) => {
+      ws.officeIdentity.codeHash = inviteCodeHash(code);
+      ws.officeIdentity.codeExpiresAt = expiresAt;
+      return { ok: true };
+    });
+    return { code, expiresAt, officeName: target.name };
+  },
+
+  async redeemIdentityCode(args, ctx) {
+    const code = strField(args, 'code', { min: 4, max: 40, minMsg: 'دخل كود تفعيل الهوية' });
+    const { account, office } = await requireOfficeOwner(args, ctx);
+    if (professionOf(account) !== 'lawyer') fail('هوية المكتب غير للمحامي مول المكتب', 403);
+    return mutateWs(office.ownerId, (ws) => {
+      if (ws.officeIdentity.unlocked) fail('هوية المكتب مفعلة ديجا عندك');
+      if (!ws.officeIdentity.codeHash || inviteCodeHash(code) !== ws.officeIdentity.codeHash
+          || (ws.officeIdentity.codeExpiresAt && ws.officeIdentity.codeExpiresAt < Date.now()))
+        fail('كود تفعيل الهوية ما صالحش لهاد المكتب، تأكد منو ولا طلب كود جديد', 403);
+      ws.officeIdentity.unlocked = true;
+      ws.officeIdentity.codeHash = '';
+      ws.officeIdentity.codeExpiresAt = null;
+      audit(ws, account, office, 'فعل', 'هوية المكتب', null, 'تفعلات هوية المكتب بكود');
+      return { ok: true, officeIdentity: officeIdentityOf(ws) };
+    });
+  },
+
+  async setOfficeIdentity(args, ctx) {
+    const { account, office } = await requireOfficeOwner(args, ctx);
+    if (professionOf(account) !== 'lawyer') fail('هوية المكتب غير للمحامي مول المكتب', 403);
+    const name = strField(args, 'name', { max: 80, def: '' }).trim();
+    let logo; // undefined = خليه كيف ما هو، '' = حيدو
+    if (args.logo !== undefined) {
+      if (args.logo === '') logo = '';
+      else {
+        logo = validOfficeLogo(args.logo);
+        if (!logo) fail('اللوغو خاصو يكون صورة PNG ولا JPEG ولا WebP، ما تفوتش 512KB');
+      }
+    }
+    return mutateWs(office.ownerId, (ws) => {
+      if (!ws.officeIdentity.unlocked)
+        fail('هوية المكتب إضافة مدفوعة (1000 درهم) باقي ما تفعلاتش عندك، دخل كود التفعيل أولا', 403);
+      ws.officeIdentity.name = name;
+      if (logo !== undefined) ws.officeIdentity.logo = logo;
+      audit(ws, account, office, 'بدل', 'هوية المكتب', null, name);
+      return { ok: true, officeIdentity: officeIdentityOf(ws) };
+    });
+  },
+
+  /* ---------- بوابة الموكّل (QR + موافقة المحامي) ---------- */
+  async portalGenerateCode(args, ctx) {
+    const { account, office } = await requireOfficeOwner(args, ctx);
+    if (professionOf(account) !== 'lawyer') fail('بوابة الموكّل غير للمحامي مول المكتب', 403);
+    const part = () => crypto.randomBytes(3).toString('hex').toUpperCase();
+    const code = `MOUKIL-${part()}-${part()}`;
+    await mutateWs(office.ownerId, (ws) => {
+      ws.clientPortal = { codeHash: inviteCodeHash(code) };
+      audit(ws, account, office, 'صايب', 'بوابة الموكّل', null, 'تصايب/تبدل كود QR ديال بوابة الموكّل');
+      return { ok: true };
+    });
+    return { ok: true, code };
+  },
+
+  async portalRegister(args, ctx) {
+    const name = strField(args, 'name', { min: 3, max: 120, minMsg: 'كتب الاسم الكامل كيف ما هو في لاكارط ناسيونال' });
+    const phone = normPortalPhone(strField(args, 'phone', { min: 9, max: 20, minMsg: 'دخل رقم التيليفون' }));
+    if (!/^0[5-7]\d{8}$/.test(phone)) fail('رقم التيليفون ما صحيحش، مثال: 0612345678');
+    const password = passwordField(args);
+    const officeCode = strField(args, 'officeCode', { min: 4, max: 40, minMsg: 'خاص كود المكتب من QR ديال المحامي' });
+    const ip = (ctx && ctx.ip) || 'unknown';
+    if (!(await store.portalAttempt(`reg:${ip}:${phone}`, 5, 3600e3)) ||
+        !(await store.portalAttempt(`regip:${ip}`, 30, 3600e3)))
+      fail('محاولات كثيرة، تسنى شوية وعاود', 429);
+    const ownerId = await store.findPortalOffice(inviteCodeHash(officeCode));
+    const owner = ownerId ? await store.byId(ownerId) : null;
+    if (!owner || owner.status !== 'active' || subscriptionExpired(owner))
+      fail('هاد الكود ما صالحش، طلب QR جديد من المحامي ديالك', 403);
+    let portal = await store.portalByPhone(phone);
+    if (portal) {
+      // رقم مسجل: خاص كلمة السر ديالو باش ما يتسرقش الحساب، والسمية تطابق.
+      if (!checkPass(password, portal.password_hash) || normPortalName(portal.name) !== normPortalName(name))
+        fail('هاد الرقم مسجل ديجا بسمية ولا كلمة سر مختلفة، سجل الدخول ولا هضر مع المحامي', 403);
+    } else {
+      portal = await store.createPortalAccount({ name: name.trim(), phone, passwordHash: hashPass(password) });
+    }
+    // المطابقة: السمية المطبعة + الرقم، غير داخل مكتب هاد QR.
+    const ws = await loadWs(ownerId);
+    const matches = ws.clients.filter((c) =>
+      normPortalName(c.name) === normPortalName(name) && normPortalPhone(c.phone) === phone);
+    for (const c of matches) await store.upsertPortalLink(portal.id, ownerId, c.id);
+    const token = await store.createPortalSession(portal.id);
+    if (ctx && ctx.setPortalCookie) ctx.setPortalCookie(token);
+    // جواب واحد كيف ما كانت المطابقة: حتى معلومة ما كتتسرب قبل الموافقة.
+    return { ok: true, token,
+      message: 'تسجل حسابك. إلا كان ملفك عند هاد المحامي، غادي يوصلو طلب ويوافق عليه بنفسو عاد يبان ليك ملفك.' };
+  },
+
+  async portalLogin(args, ctx) {
+    const phone = normPortalPhone(strField(args, 'phone', { min: 9, max: 20, minMsg: 'دخل رقم التيليفون' }));
+    const password = typeof args.password === 'string' ? args.password : '';
+    if (!password || password.length > 64) fail('دخل كلمة السر');
+    const ip = (ctx && ctx.ip) || 'unknown';
+    if (!(await store.portalAttempt(`login:${ip}:${phone}`, 10, 3600e3)))
+      fail('محاولات كثيرة، تسنى شوية وعاود', 429);
+    const portal = await store.portalByPhone(phone);
+    if (!portal || portal.status !== 'active') fail('الرقم ولا كلمة السر غالطين', 401);
+    if (toMs(portal.locked_until) && toMs(portal.locked_until) > Date.now())
+      fail('محاولات كثيرة غالطة، تسنى شوية وعاود', 429);
+    if (!checkPass(password, portal.password_hash)) {
+      const failed = (portal.failed_attempts || 0) + 1;
+      await store.updatePortalAccount(portal.id, failed >= MAX_FAILED
+        ? { failed_attempts: 0, locked_until: Date.now() + LOCKOUT_MS }
+        : { failed_attempts: failed });
+      fail('الرقم ولا كلمة السر غالطين', 401);
+    }
+    await store.updatePortalAccount(portal.id, { failed_attempts: 0, locked_until: null, last_login_at: Date.now() });
+    const token = await store.createPortalSession(portal.id);
+    if (ctx && ctx.setPortalCookie) ctx.setPortalCookie(token);
+    return { ok: true, token };
+  },
+
+  async portalLogout(args, ctx) {
+    await store.deletePortalSession(portalTokenOf(args, ctx));
+    if (ctx && ctx.clearPortalCookie) ctx.clearPortalCookie();
+    return { ok: true };
+  },
+
+  async portalMe(args, ctx) {
+    const portal = await requirePortalAccount(args, ctx);
+    const links = (await store.portalLinksForAccount(portal.id)).filter((l) => l.status === 'approved');
+    const offices = [];
+    for (const link of links) {
+      const owner = await store.byId(link.owner_id);
+      if (!owner || owner.status !== 'active' || subscriptionExpired(owner)) continue;
+      const ws = await loadWs(link.owner_id);
+      const client = ws.clients.find((c) => c.id === link.client_id);
+      if (!client) continue;
+      offices.push({
+        officeName: officeIdentityOf(ws).name || owner.name,
+        officeLogo: officeIdentityOf(ws).logo,
+        clientName: client.name,
+        cases: ws.cases.filter((c) => c.clientId === link.client_id).map((c) => portalCaseOut(ws, c)),
+      });
+    }
+    // بلا موافقة: نفس الجواب كيف ما كان الطلب (كاين ولا ما كاينش).
+    return { ok: true, name: portal.name, status: offices.length ? 'approved' : 'waiting', offices };
+  },
+
+  async portalRequests(args, ctx) {
+    const { account, office } = await requireOfficeOwner(args, ctx);
+    if (professionOf(account) !== 'lawyer') fail('بوابة الموكّل غير للمحامي مول المكتب', 403);
+    const ws = await loadWs(office.ownerId);
+    const links = await store.portalLinksForOwner(office.ownerId);
+    const out = [];
+    for (const l of links.filter((x) => x.status === 'pending' || x.status === 'approved')) {
+      const portal = await store.portalById(l.portal_account_id);
+      const client = ws.clients.find((c) => c.id === l.client_id);
+      if (!portal || !client) continue;
+      out.push({
+        id: l.id, status: l.status, requestedAt: toMs(l.requested_at),
+        portalName: portal.name, portalPhone: portal.phone,
+        clientId: client.id, clientName: client.name, clientPhone: client.phone,
+        cases: ws.cases.filter((c) => c.clientId === client.id)
+          .map((c) => ({ subject: c.subject, caseNumber: c.caseNumber })),
+      });
+    }
+    return { ok: true, enabled: !!ws.clientPortal?.codeHash, requests: out };
+  },
+
+  async portalDecide(args, ctx) {
+    const linkId = idField(args, 'linkId');
+    const decision = enumField(args, 'decision', ['approve', 'reject', 'revoke'], null, 'خاص تختار الموافقة ولا الرفض ولا الإلغاء');
+    const { account, office } = await requireOfficeOwner(args, ctx);
+    if (professionOf(account) !== 'lawyer') fail('بوابة الموكّل غير للمحامي مول المكتب', 403);
+    const link = await store.portalLinkById(linkId);
+    if (!link || link.owner_id !== office.ownerId) fail('هاد الطلب ما كاينش في مكتبك', 403);
+    if (decision === 'approve') {
+      if (link.status !== 'pending') fail('هاد الطلب ما بقاش كيتسنى');
+      await store.setPortalLinkStatus(link.id, 'approved', account.id);
+      // ملفات مكررة لنفس الشخص: المحامي اختار واحد، الباقي كيترفض.
+      const others = (await store.portalLinksForOwner(office.ownerId)).filter((x) =>
+        x.id !== link.id && x.portal_account_id === link.portal_account_id && x.status === 'pending');
+      for (const o of others) await store.setPortalLinkStatus(o.id, 'rejected', account.id);
+    } else if (decision === 'reject') {
+      if (link.status !== 'pending') fail('هاد الطلب ما بقاش كيتسنى');
+      await store.setPortalLinkStatus(link.id, 'rejected', account.id);
+    } else {
+      if (link.status !== 'approved') fail('هاد الدخول ما مفعلش');
+      await store.setPortalLinkStatus(link.id, 'revoked', account.id);
+      await store.deletePortalSessions(link.portal_account_id); // الجلسة كتسالي في الحين
+    }
+    await mutateWs(office.ownerId, (ws) => {
+      audit(ws, account, office,
+        decision === 'approve' ? 'وافق' : decision === 'reject' ? 'رفض' : 'لغى',
+        'بوابة الموكّل', link.client_id, `طلب بوابة الموكّل ${decision}`);
+      return { ok: true };
+    });
+    return { ok: true };
+  },
+
   async officeCreateMember(args, ctx) {
     const name = strField(args, 'name', { min: 1, max: 80, minMsg: 'خاص الاسم والاسم العائلي' });
     const username = usernameField(args);
@@ -3513,8 +3973,18 @@ const cookieTokenOf = (req) => {
 function makeCtx(req, res) {
   const secure = process.env.NODE_ENV === 'production' ||
     req.headers['x-forwarded-proto'] === 'https';
+  const portalCookie = /(?:^|;\s*)portal_session=([^;]+)/.exec(req.headers.cookie || '');
   return {
+    ip: String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim(),
     cookieToken: cookieTokenOf(req),
+    portalCookieToken: portalCookie ? decodeURIComponent(portalCookie[1]) : '',
+    setPortalCookie(token) {
+      res.setHeader('Set-Cookie',
+        `portal_session=${token}; HttpOnly; Path=/; Max-Age=${60 * 60 * 24 * 30}; SameSite=Lax${secure ? '; Secure' : ''}`);
+    },
+    clearPortalCookie() {
+      res.setHeader('Set-Cookie', `portal_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secure ? '; Secure' : ''}`);
+    },
     setCookie(token) {
       res.setHeader('Set-Cookie',
         `session=${token}; HttpOnly; Path=/; Max-Age=${60 * 60 * 24 * 30}; SameSite=Lax${secure ? '; Secure' : ''}`);
@@ -3922,7 +4392,8 @@ module.exports = async (req, res) => {
         clientName: client ? client.name : '',
         subject: c.subject, caseNumber: c.caseNumber, court: c.court,
         caseType: c.caseType, status: c.status,
-        officeName: owner.name,
+        officeName: officeIdentityOf(ws).name || owner.name,
+        officeLogo: officeIdentityOf(ws).logo,
         latestUpdate: updates[0] || null,
         updates: updates.slice(0, 20),
         nextSessionDate: (updates[0] && updates[0].nextSessionDate) || (nextFromSessions ? nextFromSessions.date : ''),
