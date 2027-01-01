@@ -2047,7 +2047,7 @@ const actions = {
 
   /* كود دخول عام من المدير: يصيفطو لأي واحد بغا يدخل، يكتبو في
      تصايب الحساب ويدخل نيشان بلا انتظار القبول. كل مرة كود جديد
-     مختلف، استعمال واحد، كيسالي في دقيقة وحدة (60 ثانية)، وملي
+     مختلف، استعمال واحد، كيسالي في 15 دقيقة، وملي
      يتصايب كود جديد الأكواد القديمة اللي ما تستعملاتش كتلغى نيشان.
      كيتخزن غير الهاش ديالو. */
   async adminCreateEntryCode(args, ctx) {
@@ -2055,7 +2055,7 @@ const actions = {
     await store.deleteEntryCodes(account.id);
     const part = () => crypto.randomBytes(3).toString('hex').toUpperCase();
     const code = `DALIL-${part()}-${part()}`;
-    const expiresAt = Date.now() + 60 * 1000;
+    const expiresAt = Date.now() + 15 * 60 * 1000;
     await store.createOfficeInvite(inviteCodeHash(code), account.id, 'entry', expiresAt);
     return { code, expiresAt };
   },
