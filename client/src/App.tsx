@@ -6808,7 +6808,7 @@ function AdminPanel({
           <p className="mt-1 text-base text-[var(--dim)]">
             صايب كود وصيفطو لأي واحد بغا يدخل: يكتبو في خانة «رمز الدعوة» ملي يصايب
             الحساب، ويدخل نيشان بلا ما يتسنى القبول. كل مرة كيتصايب كود جديد مختلف،
-            كيستعمل مرة وحدة وكيسالي في دقيقة وحدة. إلا صايبتي كود آخر، القديم
+            كيستعمل مرة وحدة وكيسالي في 15 دقيقة. إلا صايبتي كود آخر، القديم
             كيتلغى نيشان. صيفطو غير للشخص اللي بغا يدخل دابا.
           </p>
           <button
@@ -6829,7 +6829,7 @@ function AdminPanel({
                 {entryCode}
               </p>
               <p role="status" className={`mt-2 text-center text-lg font-extrabold ${entryLeft > 0 ? "text-[var(--danger)]" : "text-[var(--dim)]"}`}>
-                {entryLeft > 0 ? `الكود كيسالي في ${entryLeft} ثانية — صيفطو دابا` : "سالى هاد الكود، صايب كود جديد"}
+                {entryLeft > 0 ? `الكود كيسالي في ${Math.floor(entryLeft / 60)}:${String(entryLeft % 60).padStart(2, "0")} — صيفطو دابا` : "سالى هاد الكود، صايب كود جديد"}
               </p>
               <div className="mt-3 flex gap-2">
                 <button
@@ -6846,7 +6846,7 @@ function AdminPanel({
                   className={`${ghostBtn} flex-1`}
                   target="_blank"
                   rel="noreferrer"
-                  href={`https://wa.me/?text=${encodeURIComponent(`السلام، هادا كود الدخول ديالك لتطبيق دليل المحامي والكتّاب: ${entryCode}\nدخل للتطبيق، ضغط «طلب حساب جديد»، وكتب الكود في خانة «رمز الدعوة» وغادي تدخل نيشان. الكود صالح غير دقيقة وحدة ولاستعمال واحد، دخلو دابا.`)}`}
+                  href={`https://wa.me/?text=${encodeURIComponent(`السلام، هادا كود الدخول ديالك لتطبيق دليل المحامي والكتّاب: ${entryCode}\nدخل للتطبيق، ضغط «طلب حساب جديد»، وكتب الكود في خانة «رمز الدعوة» وغادي تدخل نيشان. الكود صالح 15 دقيقة ولاستعمال واحد.`)}`}
                 >
                   صيفط في واتساب
                 </a>
