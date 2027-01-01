@@ -17,6 +17,9 @@ export interface Account {
   trialEndsAt: number | null;
   paidUntil: number | null;
   totpEnabled: boolean;
+  mustChangePassword: boolean;
+  passwordNoticeAt: number | null;
+  passwordNoticeBy: string;
 }
 
 export interface Client {
@@ -62,6 +65,7 @@ export interface CaseRow {
   status: "open" | "judged" | "closed";
   archived: boolean;
   archivedAt: number | null;
+  assignedToId: number | null;
   notes: string;
 }
 
@@ -141,6 +145,7 @@ export interface SavedDoc {
   templateKey: string;
   title: string;
   fieldsJson: string;
+  finalized: boolean;
   updatedAt: number;
 }
 
@@ -161,7 +166,7 @@ export interface FeeEntry {
 export interface Deadline { id:number; caseId:number; kind:string; date:string; note:string; confirmed:boolean; done:boolean; doneAt:number|null; doneById:number|null; createdById:number|null; createdAt:number; }
 export interface Procedure { id:number; caseId:number; kind:string; date:string; status:string; note:string; createdById:number|null; createdAt:number; }
 export interface Original { id:number; caseId:number|null; clientId:number; title:string; direction:"received"|"returned"; date:string; signature:string; note:string; createdById:number|null; createdAt:number; }
-export interface AuditRow { id:number; actorId:number|null; actorName:string; role:string; action:string; entity:string; entityId:number|null; detail:string; at:number; }
+export interface AuditRow { id:number; actorId:number|null; actorName:string; role:string; action:string; entity:string; entityId:number|null; detail:string; before:unknown; after:unknown; at:number; }
 export interface FeeExpense { id:number; caseId:number; date:string; kind:string; amount:number; note:string; }
 export interface ClientFund { id:number; caseId:number; date:string; direction:"in"|"out"; amount:number; note:string; }
 export interface FeesData { enabled:boolean; entries:FeeEntry[]; expenses:FeeExpense[]; clientFunds:ClientFund[]; }
@@ -190,13 +195,13 @@ export interface Data {
   procedures: Procedure[];
   originals: Original[];
   audit: AuditRow[];
-  backups: { date:string; at:number }[];
+  backups: { date:string; at:number; source?:string }[];
 }
 
 interface ActionResponses {
   getAll: Data;
   setupFirstAdmin: { token: string };
-  login: { token: string };
+  login: { token: string; mustChangePassword?: boolean };
   register: { ok: true; joinedOffice?: boolean };
   logout: { ok: true };
   saveClient: { id: number };
@@ -221,7 +226,7 @@ interface ActionResponses {
   deleteFilledDocument: { ok: true };
   adminCreateAccount: { id: number };
   adminSetAccountStatus: { ok: true };
-  adminResetPassword: { ok: true };
+  adminResetPassword: { ok: true; tempPassword: string; expiresAt: number };
   adminDeleteAccount: { ok: true };
   adminClaimLegacy: { ok: true };
   adminSetPrimary: { ok: true };
@@ -251,6 +256,10 @@ interface ActionResponses {
   auditView: { ok:true };
   exportData: { exportedAt:number; office:string; data:unknown };
   importData: { ok:true }; restoreDailyBackup: { ok:true };
+  assignCase: { ok:true; assignedToId:number|null };
+  auditList: { audit:AuditRow[] };
+  backupNow: { ok:true; date:string; backups:{ date:string; at:number; source?:string }[] };
+  backupList: { backups:{ date:string; at:number; source?:string }[] };
 }
 
 export type ApiResponse<_Api, K extends keyof ActionResponses> = ActionResponses[K];

@@ -11,6 +11,7 @@ import {
   sheetToPrintHtml,
   sheetToText,
   imagesToPrintHtml,
+  PRINT_FOOTER,
   type DocTemplate,
   type SheetData,
   type TemplateCategory,
@@ -351,6 +352,152 @@ function monthSessionsText(data: Data, y: number, m: number): string {
   });
   return `جلسات شهر ${monthName} (${list.length})\n\n`
     + (lines.join("\n\n") || "ما كاينة حتى جلسة مرتبة هاد الشهر.");
+}
+
+/* ---------- بوابة مراجعة الطبع: كل طبع/PDF كيدوز من هنا ----------
+   قبل ما تتولد ولا تتحل أي ورقة طبع: معاينة + خاص تعلم
+   «راجعت المعلومات» عاد يتفعل زر «راجعت، خرّج PDF».
+   والتنبيه كيتحقن في أسفل كل ورقة (صغير، ثابت في الطبع). */
+function withPrintFooter(html: string): string {
+  if (html.includes(PRINT_FOOTER)) return html;
+  const footer = `<footer class="dalil-print-footer">${PRINT_FOOTER}</footer>`
+    + `<style>.dalil-print-footer{margin-top:10mm;padding-top:3mm;border-top:1px solid #999;`
+    + `text-align:center;font-size:10px;line-height:1.6;color:#444;font-family:sans-serif}`
+    + `@media print{.dalil-print-footer{position:fixed;bottom:0;left:0;right:0;margin:0;`
+    + `background:#fff;font-size:8.5pt}}</style>`;
+  return html.includes("</body>")
+    ? html.replace("</body>", `${footer}</body>`)
+    : html + footer;
+}
+interface PrintJob {
+  title: string;
+  previewHtml: string;
+  note?: string;
+  run: () => Promise<void> | void;
+  onCancel?: () => void;
+}
+let printGateListener: ((job: PrintJob) => void) | null = null;
+function requestPrintReview(job: PrintJob) {
+  if (printGateListener) printGateListener(job);
+  else void job.run();
+}
+/** الطريق الوحيد لورقة طبع HTML: مراجعة أولا، من بعد مشاركة/تنزيل. */
+function reviewedPrintHtml(filename: string, html: string): Promise<string> {
+  const withFooter = withPrintFooter(html);
+  return new Promise((resolve) => {
+    requestPrintReview({
+      title: filename,
+      previewHtml: withFooter,
+      run: async () => {
+        try {
+          resolve(await shareOrDownloadHtml(filename, withFooter));
+        } catch {
+          resolve("");
+        }
+      },
+      onCancel: () => resolve(""),
+    });
+  });
+}
+/** PDF أصلي مرفوع: ما نقدروش نطبعو التنبيه داخل صفحاتو الأصلية،
+    كيخرج في صفحة غلاف فيها التنبيه والـPDF تحتها للطبع. */
+function uploadedPdfWrapperHtml(file: ClientFile): string {
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">`
+    + `<title>${escHtml(file.title)}</title>`
+    + `<style>@page{size:A4;margin:12mm}body{font-family:sans-serif;color:#1b3a5c;margin:0}`
+    + `h1{text-align:center;font-size:20px}iframe{width:100%;height:82vh;border:1px solid #999}`
+    + `@media print{iframe{height:245mm}}</style></head><body>`
+    + `<h1>${escHtml(file.title)}</h1>`
+    + `<iframe src="${file.url}" title="${escHtml(file.title)}"></iframe>`
+    + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
+}
+function reviewedPrintUploadedPdf(file: ClientFile) {
+  const wrapper = withPrintFooter(uploadedPdfWrapperHtml(file));
+  requestPrintReview({
+    title: file.title,
+    previewHtml: wrapper,
+    note: "هادا PDF أصلي مرفوع: التنبيه ما كيتحطش داخل صفحاتو الأصلية، غادي يخرج في صفحة الغلاف اللي معاه. راجع الصفحات قبل الطبع.",
+    run: () => {
+      const blob = new Blob([wrapper], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const w = window.open(url, "_blank", "noopener,noreferrer");
+      if (!w) window.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
+  });
+}
+function PrintReviewGate() {
+  const [job, setJob] = useState<PrintJob | null>(null);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    printGateListener = (j) => {
+      setChecked(false);
+      setJob(j);
+    };
+    return () => {
+      printGateListener = null;
+    };
+  }, []);
+  if (!job) return null;
+  const preview = job.previewHtml.replace(/<script>[\s\S]*?<\/script>/g, "");
+  return (
+    <div
+      className="fixed inset-0 z-[90] overflow-y-auto bg-[var(--bg)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="مراجعة قبل الطبع"
+    >
+      <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-safe pt-safe">
+        <h2 className="pt-4 text-2xl font-extrabold text-[var(--text)]">راجع قبل ما تخرج PDF</h2>
+        <p className="mt-1 truncate text-base font-semibold text-[var(--dim)]">{job.title}</p>
+        {job.note && (
+          <p className="mt-2 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
+            {job.note}
+          </p>
+        )}
+        <iframe
+          title="معاينة الوثيقة قبل الطبع"
+          srcDoc={preview}
+          className="mt-3 min-h-[46vh] w-full flex-1 rounded-2xl border border-[var(--border)] bg-white"
+        />
+        <p className="mt-3 text-center text-sm font-semibold text-[var(--dim)]">{PRINT_FOOTER}</p>
+        <label className="mt-3 flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] px-4 text-lg font-bold text-[var(--text)]">
+          <input
+            type="checkbox"
+            aria-label="راجعت المعلومات"
+            className="h-7 w-7 shrink-0 accent-[var(--accent)]"
+            checked={checked}
+            onChange={(e) => setChecked(e.target.checked)}
+          />
+          راجعت المعلومات
+        </label>
+        <div className="mt-3 flex flex-col gap-3 pb-6">
+          <button
+            type="button"
+            className={primaryBtn}
+            disabled={!checked}
+            onClick={() => {
+              const run = job.run;
+              setJob(null);
+              void run();
+            }}
+          >
+            <Icon d={I.printer} /> راجعت، خرّج PDF
+          </button>
+          <button
+            type="button"
+            className={ghostBtn}
+            onClick={() => {
+              job.onCancel?.();
+              setJob(null);
+            }}
+          >
+            رجع راجع
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 
@@ -1007,6 +1154,12 @@ function CaseForm({
   const [conflict, setConflict] = useState("");
   const [caseType, setCaseType] = useState(caseRow?.caseType ?? "مدني");
   const [status, setStatus] = useState<CaseRow["status"]>(caseRow?.status ?? "open");
+  const isOwner = !!data.office?.isOwner;
+  const restricted = !!data.office && !data.office.isOwner &&
+    (data.office.myRole === "clerk" || data.office.myRole === "assistant");
+  const [assignedSel, setAssignedSel] = useState<string>(
+    caseRow?.assignedToId ? String(caseRow.assignedToId) : "",
+  );
   const [notes, setNotes] = useState(caseRow?.notes ?? "");
   const [sessionDate, setSessionDate] = useState("");
   const [sessionTime, setSessionTime] = useState("");
@@ -1050,6 +1203,7 @@ function CaseForm({
         caseType,
         status,
         notes,
+        ...(isOwner ? { assignedToId: assignedSel ? Number(assignedSel) : null } : {}),
       });
       if (!caseRow && sessionDate) {
         await api.saveSession({
@@ -1191,6 +1345,24 @@ function CaseForm({
             <input aria-label="وقت أول جلسة" type="time" className={inputCls} value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} />
           </Field>
         </div>
+      )}
+      {isOwner && (data.office?.members.length ?? 1) > 1 && (
+        <Field label="مسند لمن؟ (الكاتب/المساعد كيشوف غير الملفات المسندة ليه)">
+          <select aria-label="إسناد الملف" className={inputCls} value={assignedSel}
+            onChange={(e) => setAssignedSel(e.target.value)}>
+            <option value="">بلا إسناد (غير مول المكتب)</option>
+            {data.office!.members.filter((m) => !m.isOwner).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} · {TEAM_ROLE_LABEL[m.teamRole]}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {restricted && !caseRow && (
+        <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
+          هاد الملف غادي يتسند ليك انت نيشان باش تقدر تخدم عليه.
+        </p>
       )}
       <Field label="ملاحظات">
         <textarea {...FIELDS.saveCase.notes} aria-label="ملاحظات الملف" className={inputCls} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -2024,7 +2196,7 @@ function PlanningView({ vp }: { vp: VP }) {
           className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-lg font-bold text-[var(--text)]"
           onClick={async () => {
             try {
-              await shareOrDownloadHtml(
+              await reviewedPrintHtml(
                 `جلسات-${cursor.y}-${pad(cursor.m + 1)}.html`,
                 monthSessionsHtml(vp.data, cursor.y, cursor.m),
               );
@@ -2064,7 +2236,7 @@ function PlanningView({ vp }: { vp: VP }) {
             + (list.length ? `<table><thead><tr><th>الساعة</th><th>الموكّل</th><th>القضية</th><th>المحكمة</th><th>القاعة</th><th>رقم الملف</th></tr></thead><tbody>${rows}</tbody></table>`
               : `<p style="text-align:center">ما كاينة حتى جلسة غدا.</p>`)
             + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
-          try { await shareOrDownloadHtml(`جلسات-غدا-${tomorrow}.html`, html); } catch { /* */ }
+          try { await reviewedPrintHtml(`جلسات-غدا-${tomorrow}.html`, html); } catch { /* */ }
         }}>
         <Icon d={I.printer} size={22} /> ورقة «جلسات غدا» للطباعة
       </button>
@@ -2272,6 +2444,11 @@ function CaseCard({ vp, caseRow }: { vp: VP; caseRow: CaseRow }) {
           <Badge tone="dim">آخر إجراء: {latestUpdate(caseRow)!.action}</Badge>
         )}
         {caseRow.archived && <Badge tone="dim">ملف منتهي — في الأرشيف</Badge>}
+        {caseRow.assignedToId && (
+          <Badge tone="brass">
+            مسند لـ{memberName(vp.data, caseRow.assignedToId) || "عضو في الفريق"}
+          </Badge>
+        )}
       </span>
     </button>
     <ArchiveCaseButton vp={vp} caseRow={caseRow} />
@@ -3118,6 +3295,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
           >
             <Icon d={I.plus} size={20} /> زيد مهمة لهاد الملف
           </button>
+          {vp.data.office?.isOwner ? (
           <button
             type="button"
             className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
@@ -3133,6 +3311,11 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
           >
             <Icon d={I.trash} size={20} /> حيد الملف
           </button>
+          ) : (
+            <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-center text-base font-semibold text-[var(--dim)]">
+              حذف الملف غير لمول المكتب.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -3361,7 +3544,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         </>
       )}
 
-      {vp.arrange && (
+      {vp.arrange && vp.data.office?.isOwner && (
         <div className="mt-8">
           <button
             type="button"
@@ -3596,7 +3779,7 @@ function CombinedPrintButton({
         items.push({ title: f.title, dataUrl });
       }
       const html = imagesToPrintHtml(title, subtitle, items);
-      await shareOrDownloadHtml(`${title}.html`, html);
+      await reviewedPrintHtml(`${title}.html`, html);
     } catch {
       setErr("ما قدرناش نجمعو الأوراق، عاود المحاولة");
     } finally {
@@ -3618,6 +3801,8 @@ function CombinedPrintButton({
 }
 
 function SavedDocRow({ vp, doc }: { vp: VP; doc: SavedDoc }) {
+  const invalidate = useInvalidate();
+  const isOwner = !!vp.data.office?.isOwner;
   const { clientById, caseById } = maps(vp.data);
   const client = doc.clientId ? clientById.get(doc.clientId) : undefined;
   const caseRow = doc.caseId ? caseById.get(doc.caseId) : undefined;
@@ -3646,8 +3831,28 @@ function SavedDocRow({ vp, doc }: { vp: VP; doc: SavedDoc }) {
             .filter(Boolean)
             .join(" · ")}
         </span>
+        {doc.finalized && (
+          <span className="mt-1 inline-block"><Badge tone="ok">وثيقة واجدة</Badge></span>
+        )}
       </button>
-      {vp.arrange && (
+      {vp.arrange && isOwner && (
+        <button
+          type="button"
+          aria-label={doc.finalized ? `حل الوثيقة: ${doc.title}` : `سد الوثيقة واجدة: ${doc.title}`}
+          className="flex min-h-12 shrink-0 items-center justify-center rounded-xl bg-[var(--brass-bg)] px-3 text-base font-bold text-[var(--brass)]"
+          onClick={async () => {
+            await api.saveFilledDocument({
+              token: vp.token, id: doc.id, clientId: doc.clientId, caseId: doc.caseId,
+              templateKey: doc.templateKey, title: doc.title,
+              fieldsJson: doc.fieldsJson, finalized: !doc.finalized,
+            });
+            invalidate();
+          }}
+        >
+          {doc.finalized ? "رجعها مسودة" : "وثيقة واجدة"}
+        </button>
+      )}
+      {vp.arrange && (isOwner || !doc.finalized) && (
         <button
           type="button"
           aria-label={`حيد الوثيقة المحفوظة: ${doc.title}`}
@@ -4312,6 +4517,9 @@ function TemplateForm({
   });
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+  const isOwner = !!data.office?.isOwner;
+  const [finalized, setFinalized] = useState(!!saved?.finalized);
+  const lockedForMe = !!saved?.finalized && !isOwner;
   // When the phone refuses both copy routes, the document text is shown
   // here pre-selected so it can still be copied by long-press.
   const [manualCopy, setManualCopy] = useState("");
@@ -4368,6 +4576,7 @@ function TemplateForm({
         templateKey: template.key,
         title: docTitle,
         fieldsJson: JSON.stringify(values),
+        ...(isOwner ? { finalized } : {}),
         token,
       }),
     onSuccess: (r) => {
@@ -4382,7 +4591,7 @@ function TemplateForm({
   const printSheet = async () => {
     setErr("");
     try {
-      const msg = await shareOrDownloadHtml(
+      const msg = await reviewedPrintHtml(
         `${docTitle}.html`,
         sheetToPrintHtml(sheet, docTitle),
       );
@@ -4419,6 +4628,23 @@ function TemplateForm({
       <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-base font-semibold text-[var(--text)]">
         {template.guide}
       </p>
+      {lockedForMe && (
+        <p className="rounded-2xl bg-[var(--ok-bg)] px-4 py-3 text-base font-bold text-[var(--ok)]">
+          هاد الوثيقة واجدة ومسدودة من مول المكتب: تقدر تطبعها، ولكن ما تقدرش تبدلها ولا تحيدها.
+        </p>
+      )}
+      {isOwner && (
+        <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] px-4 text-lg font-bold text-[var(--text)]">
+          <input
+            type="checkbox"
+            aria-label="وثيقة واجدة"
+            className="h-7 w-7 shrink-0 accent-[var(--accent)]"
+            checked={finalized}
+            onChange={(e) => setFinalized(e.target.checked)}
+          />
+          وثيقة واجدة (الكاتب ما يبدلها ما يمسحها)
+        </label>
+      )}
 
       <div className="flex flex-col gap-4 rounded-2xl bg-[var(--brass-bg)] p-4">
         <p className="text-lg font-bold text-[var(--text)]">
@@ -4545,10 +4771,10 @@ function TemplateForm({
         <button
           type="button"
           className={ghostBtn}
-          disabled={save.isPending}
+          disabled={save.isPending || lockedForMe}
           onClick={() => save.mutate()}
         >
-          <Icon d={I.check} size={20} /> {currentSavedId ? "حفظ التعديل" : "حفظ عند الموكّل"}
+          <Icon d={I.check} size={20} /> {lockedForMe ? "مسدودة (واجدة)" : currentSavedId ? "حفظ التعديل" : "حفظ عند الموكّل"}
         </button>
         <button type="button" className={ghostBtn} onClick={copyText}>
           نسخ النص
@@ -4963,10 +5189,7 @@ function ArchiveView({ vp }: { vp: VP }) {
           </section>
   );
 
-  const printPdf = (file: ClientFile) => {
-    const w = window.open(file.url, "_blank", "noopener,noreferrer");
-    if (!w) window.location.href = file.url;
-  };
+  const printPdf = (file: ClientFile) => reviewedPrintUploadedPdf(file);
 
   return (
     <div>
@@ -5289,10 +5512,7 @@ function FileViewer({
             <button
               type="button"
               className={ghostBtn}
-              onClick={() => {
-                const w = window.open(file.url, "_blank", "noopener,noreferrer");
-                if (!w) window.location.href = file.url;
-              }}
+              onClick={() => reviewedPrintUploadedPdf(file)}
             >
               <Icon d={I.printer} size={20} /> افتح الـPDF للطبع
             </button>
@@ -6297,7 +6517,9 @@ function AdminPanel({
   const [claimLegacy, setClaimLegacy] = useState(false);
   const [makePrimary, setMakePrimary] = useState(false);
   const [resetId, setResetId] = useState<number | null>(null);
-  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirmName, setResetConfirmName] = useState("");
+  const [resetIdentity, setResetIdentity] = useState(false);
+  const [tempIssued, setTempIssued] = useState<{ accountId: number; tempPassword: string; expiresAt: number } | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [paidDrafts, setPaidDrafts] = useState<Record<number, string>>({});
   const [entryCode, setEntryCode] = useState("");
@@ -6660,8 +6882,8 @@ function AdminPanel({
                     </button>
                   )}
                   <button type="button" className="flex min-h-12 items-center gap-1 rounded-xl bg-[var(--surface-alt)] px-4 text-base font-bold text-[var(--text)]"
-                    onClick={() => { setResetId(resetId === a.id ? null : a.id); setResetPassword(""); }}>
-                    <Icon d={I.edit} size={20} /> بدل كلمة السر
+                    onClick={() => { setResetId(resetId === a.id ? null : a.id); setResetConfirmName(""); setResetIdentity(false); }}>
+                    <Icon d={I.edit} size={20} /> استرجاع كلمة السر
                   </button>
                   {data.legacyUnclaimed && a.status === "active" && (
                     <button type="button" className="flex min-h-12 items-center gap-1 rounded-xl bg-[var(--brass-bg)] px-4 text-base font-bold text-[var(--brass)]" disabled={act.isPending}
@@ -6686,23 +6908,62 @@ function AdminPanel({
                 {resetId === a.id && (
                   <form
                     className="mt-4 flex flex-col gap-3 rounded-2xl bg-[var(--surface-alt)] p-4"
-                    onSubmit={(e: FormEvent) => {
+                    onSubmit={async (e: FormEvent) => {
                       e.preventDefault();
-                      if (resetPassword.length < 4) return setErr("كلمة السر خاصها تكون 4 ديال الحروف ولا الأرقام على الأقل");
-                      run(
-                        () => api.adminResetPassword({ token, accountId: a.id, newPassword: resetPassword }),
-                        `تبدلات كلمة سر ${a.name}. قولها ليه، وغادي يخصو يدخلها في هاتفو.`,
-                      );
-                      setResetId(null);
+                      setErr("");
+                      try {
+                        const r = await api.adminResetPassword({
+                          token, accountId: a.id,
+                          confirmName: resetConfirmName, identityVerified: resetIdentity,
+                        });
+                        setTempIssued({ accountId: a.id, tempPassword: r.tempPassword, expiresAt: r.expiresAt });
+                        setResetId(null);
+                        invalidate();
+                      } catch (err2) {
+                        setErr(err2 instanceof Error ? err2.message : "وقع مشكل");
+                      }
                     }}
                   >
-                    <Field label={`كلمة سر جديدة لـ ${a.name}`}>
-                      <input {...FIELDS.adminResetPassword.newPassword} type="password" aria-label={`كلمة سر جديدة لـ ${a.name}`} dir="ltr" className={`${authInputCls} text-left`} value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} placeholder="••••" />
+                    <p className="text-base font-semibold text-[var(--text)]">
+                      غادي تصايب كلمة سر مؤقتة لـ{a.name}: كتسالي في 15 دقيقة،
+                      كتخدم مرة وحدة، كلمة السر القديمة كتحرق والجلسات كتسد،
+                      وملي يدخل بيها خاصو يبدلها نيشان. الحدث كيتسجل في
+                      سجل التدقيق الثابت.
+                    </p>
+                    <Field label={`كتب اسم الحساب بالضبط: ${a.name}`}>
+                      <input aria-label="تأكيد اسم الحساب للاسترجاع" className={authInputCls}
+                        value={resetConfirmName} onChange={(e) => setResetConfirmName(e.target.value)}
+                        placeholder={a.name} />
                     </Field>
-                    <button type="submit" className={primaryBtn} disabled={act.isPending}>
-                      حفظ كلمة السر الجديدة
+                    <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] px-4 text-lg font-bold text-[var(--text)]">
+                      <input type="checkbox" aria-label="تحققت من هوية صاحب الحساب"
+                        className="h-7 w-7 shrink-0 accent-[var(--accent)]"
+                        checked={resetIdentity} onChange={(e) => setResetIdentity(e.target.checked)} />
+                      تحققت من هوية صاحب الحساب
+                    </label>
+                    <button type="submit" className={primaryBtn}
+                      disabled={act.isPending || !resetIdentity || resetConfirmName.trim() !== a.name}>
+                      صايب كلمة سر مؤقتة
                     </button>
                   </form>
+                )}
+                {tempIssued?.accountId === a.id && (
+                  <div className="mt-4 rounded-2xl bg-[var(--brass-bg)] p-4" role="status">
+                    <p className="text-base font-bold text-[var(--text)]">
+                      كلمة السر المؤقتة ديال {a.name} (كتبان غير دابا، وصلها ليه نيشان):
+                    </p>
+                    <p dir="ltr" className="mt-2 break-all rounded-xl bg-[var(--surface)] px-3 py-3 text-center text-2xl font-extrabold tracking-widest text-[var(--text)]">
+                      {tempIssued.tempPassword}
+                    </p>
+                    <p className="mt-2 text-base text-[var(--dim)]">
+                      كتسالي مع {new Date(tempIssued.expiresAt).toLocaleTimeString("fr-MA")}،
+                      وكتخدم مرة وحدة. ملي يدخل بيها غادي يطلب منو يبدل كلمة السر.
+                    </p>
+                    <button type="button" className={`${ghostBtn} mt-3 w-full`}
+                      onClick={() => setTempIssued(null)}>
+                      وصلتها، سد
+                    </button>
+                  </div>
                 )}
 
                 {deleteId === a.id && (
@@ -6728,6 +6989,54 @@ function AdminPanel({
         </section>
       </main>
     </div>
+  );
+}
+
+/** دخل بكلمة مؤقتة: تبديل إجباري قبل أي خدمة، مع تنبيه الاسترجاع. */
+function MustChangePasswordScreen({ data, token }: { data: Data; token: string }) {
+  const invalidate = useInvalidate();
+  const [newPassword, setNewPassword] = useState("");
+  const [err, setErr] = useState("");
+  const noticeAt = data.account?.passwordNoticeAt;
+  const save = useMutation({
+    mutationFn: () => api.changeMyPassword({ token, currentPassword: "", newPassword }),
+    onSuccess: () => invalidate(),
+    onError: (e) => setErr(e.message),
+  });
+  return (
+    <AuthShell title="بدل كلمة السر ديالك" sub="دخلتي بكلمة سر مؤقتة من الإدارة">
+      <form
+        className="mt-4 flex flex-col gap-4"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          if (newPassword.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(newPassword) || !/\d/.test(newPassword)) {
+            return setErr("كلمة السر الجديدة خاصها تكون قوية: 8 على الأقل، فيهم حرف ورقم");
+          }
+          setErr("");
+          save.mutate();
+        }}
+      >
+        <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-bold text-[var(--text)]" role="alert">
+          تبدلات كلمة السر ديالك
+          {noticeAt ? ` نهار ${new Date(noticeAt).toLocaleString("fr-MA")}` : ""}
+          {data.account?.passwordNoticeBy ? ` من عند ${data.account.passwordNoticeBy}` : " من الإدارة"}.
+          إلا ما طلبتيهاش تواصل مع الإدارة نيشان.
+        </p>
+        <p className="text-base text-[var(--dim)]">
+          كلمة السر المؤقتة سالات خدمتها. اختار كلمة سر جديدة ديالك بوحدك،
+          وما غادي تبان حتى خدمة حتى تبدلها.
+        </p>
+        <Field label="كلمة السر الجديدة">
+          <input type="password" aria-label="كلمة السر الجديدة" autoComplete="new-password" dir="ltr"
+            className={`${authInputCls} text-left`} value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)} placeholder="••••••••" />
+        </Field>
+        <FormError msg={err} />
+        <button type="submit" className={primaryBtn} disabled={save.isPending}>
+          حفظ كلمة السر الجديدة وكمل
+        </button>
+      </form>
+    </AuthShell>
   );
 }
 
@@ -7108,7 +7417,7 @@ function FeesCard({ data, token }: { data: Data; token: string }) {
                     + `<table><thead><tr><th>التاريخ</th><th>الملف</th><th>المبلغ</th><th>الطريقة</th></tr></thead><tbody>${rows}</tbody></table>`
                     + `<p>المجموع المقبوض: ${escHtml(fmtMoney(totalPaid))} · الباقي: ${escHtml(fmtMoney(totalRemaining))}</p>`
                     + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
-                  try { await shareOrDownloadHtml("توصيلات-الأتعاب.html", html); } catch { /* */ }
+                  try { await reviewedPrintHtml("توصيلات-الأتعاب.html", html); } catch { /* */ }
                 }}>
                 <Icon d={I.printer} size={20} /> توصيلات الأتعاب للطباعة
               </button>
@@ -7555,6 +7864,8 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
   const [code, setCode] = useState("");
   const [secret, setSecret] = useState("");
   const [feesPin, setFeesPin] = useState("");
+  const [confirmWord, setConfirmWord] = useState("");
+  const [pendingImport, setPendingImport] = useState<unknown>(null);
   const [err, setErr] = useState("");
   const [done, setDone] = useState("");
   const run = async (fn: () => Promise<void>) => {
@@ -7627,8 +7938,9 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
         <>
           <h3 className="mt-6 text-lg font-bold text-[var(--text)]">النسخة الاحتياطية والتصدير</h3>
           <p className="mt-1 text-base text-[var(--dim)]">
-            نسخة يومية أوتوماتيك (آخر 7 أيام، بلا صور الوثائق الثقيلة) + تصدير كامل
-            ببيانات المكتب. الأتعاب في التصدير خاصها رمزها.
+            نسخة يومية كاملة أوتوماتيك (آخر 30 يوم، بالوثائق المصورة) عند نفس
+            المزود، + «صدّر نسخة» ملف واحد تخزنو برا عندك. الأتعاب في التصدير
+            خاصها رمزها. الاسترجاع كيطلب تكتب «استرجاع» بالضبط.
           </p>
           <div className="mt-3 flex flex-col gap-3">
             <Field label="رمز الأتعاب (إلا بغيتيها في التصدير)">
@@ -7640,51 +7952,95 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
               const r = await api.exportData({ token, pin: feesPin });
               downloadBlobFile(`dalil-export-${toKey(new Date())}.json`,
                 new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
-              setDone("تنزل التصدير الكامل خزنو في بلاصة آمنة.");
-            })}>صدر بيانات المكتب كاملة</button>
+              setDone("تنزلات النسخة. خزنها في بلاصة آمنة برا التطبيق.");
+            })}>صدّر نسخة</button>
+            <button type="button" className={ghostBtn} onClick={() => run(async () => {
+              const r = await api.backupNow({ token });
+              setDone(`تصايبات نسخة اليوم ${r.date} (آخر 30 يوم كيبقاو).`);
+              invalidate();
+            })}>صايب نسخة دابا</button>
+            <Field label="كلمة التأكيد للاسترجاع: كتب «استرجاع» بالضبط">
+              <input aria-label="كلمة تأكيد الاسترجاع" className={authInputCls}
+                value={confirmWord} onChange={(e) => setConfirmWord(e.target.value)}
+                placeholder="استرجاع" />
+            </Field>
             <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] px-5 font-bold text-[var(--text)]">
-              استرجع من ملف تصدير
+              اختار ملف النسخة للاسترجاع
               <input type="file" accept="application/json" className="hidden" aria-label="ملف الاسترجاع"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
                   run(async () => {
                     const parsed = JSON.parse(await f.text());
-                    await api.importData({ token, data: parsed.data ?? parsed });
-                    setDone("تسترجعات البيانات"); invalidate();
+                    setPendingImport(parsed.data ?? parsed);
+                    setDone("الملف واجد. كتب «استرجاع» واضغط «استرجع نسخة».");
                   });
                 }} />
             </label>
+            {pendingImport !== null && (
+              <button type="button" className={primaryBtn} disabled={confirmWord !== "استرجاع"}
+                onClick={() => run(async () => {
+                  await api.importData({ token, data: pendingImport, confirmWord });
+                  setPendingImport(null); setConfirmWord("");
+                  setDone("تسترجعات البيانات من الملف."); invalidate();
+                })}>استرجع نسخة</button>
+            )}
             {(data.backups || []).length > 0 && (
               <div className="flex flex-col gap-2">
-                <p className="font-bold text-[var(--text)]">النسخ اليومية:</p>
+                <p className="font-bold text-[var(--text)]">النسخ اليومية (آخر 30):</p>
                 {data.backups.map((b) => (
                   <div key={b.date} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-alt)] px-4 py-2">
                     <span className="font-semibold text-[var(--text)]" dir="ltr">{b.date}</span>
-                    <button type="button" className="min-h-11 rounded-xl bg-[var(--surface)] px-4 font-bold text-[var(--text)]"
+                    <button type="button" disabled={confirmWord !== "استرجاع"}
+                      className="min-h-11 rounded-xl bg-[var(--surface)] px-4 font-bold text-[var(--text)] disabled:opacity-50"
                       onClick={() => run(async () => {
-                        await api.restoreDailyBackup({ token, date: b.date });
+                        await api.restoreDailyBackup({ token, date: b.date, confirmWord });
+                        setConfirmWord("");
                         setDone(`تسترجعات نسخة ${b.date}`); invalidate();
-                      })}>استرجع</button>
+                      })}>استرجع نسخة</button>
                   </div>
                 ))}
+                {confirmWord !== "استرجاع" && (
+                  <p className="text-base text-[var(--dim)]">
+                    باش تسترجع أي نسخة، كتب «استرجاع» في الخانة الفوق أولا.
+                  </p>
+                )}
               </div>
             )}
           </div>
 
-          <h3 className="mt-6 text-lg font-bold text-[var(--text)]">سجل التدقيق — شكون شاف/بدل/مسح</h3>
+          <h3 className="mt-6 text-lg font-bold text-[var(--text)]">سجل التدقيق الثابت — شكون شاف/بدل/مسح</h3>
+          <p className="mt-1 text-base text-[var(--dim)]">
+            السجل ما كيتبدلش وما كيتمسحش من التطبيق: كل زيادة/تبديل/مسح
+            مسجلة بشكون ووقتها وشنو كان قبل وشنو ولا بعد.
+          </p>
           {(data.audit || []).length === 0 ? (
             <p className="mt-1 text-base text-[var(--dim)]">السجل خاوي دابا، غادي يتعمر مع الخدمة.</p>
           ) : (
-            <div className="mt-2 flex max-h-80 flex-col gap-2 overflow-y-auto">
-              {data.audit.map((a) => (
-                <p key={a.id} className="rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-base text-[var(--text)]">
-                  <b>{a.actorName || "—"}</b> {a.action} {a.entity}
-                  {a.detail ? ` — ${a.detail}` : ""}
-                  <span className="block text-sm text-[var(--dim)]">
-                    {new Date(a.at).toLocaleString("fr-MA")}{a.role ? ` · ${a.role}` : ""}
-                  </span>
-                </p>
+            <div className="mt-2 flex max-h-96 flex-col gap-2 overflow-y-auto">
+              {data.audit.map((a, i) => (
+                <div key={`${a.id}-${a.at}-${i}`} className="rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-base text-[var(--text)]">
+                  <p>
+                    <b>{a.actorName || "—"}</b> {a.action} {a.entity}
+                    {a.entityId ? ` #${a.entityId}` : ""}
+                    {a.detail ? ` — ${a.detail}` : ""}
+                    <span className="block text-sm text-[var(--dim)]">
+                      {new Date(a.at).toLocaleString("fr-MA")}
+                      {a.role ? ` · ${TEAM_ROLE_LABEL[a.role as TeamRole] ?? a.role}` : ""}
+                    </span>
+                  </p>
+                  {(a.before !== null && a.before !== undefined ||
+                    a.after !== null && a.after !== undefined) && (
+                    <details className="mt-1">
+                      <summary className="min-h-11 cursor-pointer py-2 font-bold text-[var(--brass)]">
+                        قبل ← بعد
+                      </summary>
+                      <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--surface)] p-2 text-left text-xs text-[var(--text)]">
+                        {JSON.stringify({ before: a.before ?? null, after: a.after ?? null }, null, 2)}
+                      </pre>
+                    </details>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -8329,9 +8685,13 @@ export function App() {
   if (showAdmin && data?.isAdmin) {
     return <AdminPanel data={data} token={token} onClose={() => setShowAdmin(false)} />;
   }
+  if (data?.account?.mustChangePassword) {
+    return <MustChangePasswordScreen data={data} token={token} />;
+  }
 
   return (
     <div dir="rtl" lang="ar" className="min-h-dvh-safe bg-[var(--bg)]">
+      <PrintReviewGate />
       <SafeAreaTopScrim backgroundColor="#061e44" />
 
       <header className="baron-header sticky top-0 z-30 px-4 pb-2 pt-safe">
@@ -8380,6 +8740,14 @@ export function App() {
       <main className="mx-auto max-w-2xl px-3.5 pb-36 pt-1.5">
         {data && !data.locked && (
           <PendingRequestsBanner data={data} token={token} onOpenAdmin={() => setShowAdmin(true)} />
+        )}
+        {data?.account?.passwordNoticeAt && (
+          <p className="mt-3 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-bold text-[var(--text)]" role="alert">
+            تبدلات كلمة السر ديالك نهار{" "}
+            {new Date(data.account.passwordNoticeAt).toLocaleString("fr-MA")}
+            {data.account.passwordNoticeBy ? ` من عند ${data.account.passwordNoticeBy}` : " من الإدارة"}.
+            إلا ما طلبتيهاش تواصل مع الإدارة نيشان.
+          </p>
         )}
         {query.isPending && (
           <p className="py-16 text-center text-xl font-semibold text-[var(--dim)]">كيتحمل…</p>

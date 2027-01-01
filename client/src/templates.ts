@@ -2073,6 +2073,18 @@ export function templateByKey(key: string): DocTemplate | undefined {
 }
 
 /* ---------- export: self-contained print sheet (HTML file) ---------- */
+/** تنبيه المراجعة: في أسفل كل وثيقة كتخرج للطبع/PDF، صغير وواضح. */
+export const PRINT_FOOTER =
+  "هاد الوثيقة تعمرات من المعلومات المدخلة، والمراجعة النهائية قبل الطبع أو الإرسال مسؤولية الأستاذ.";
+export const printFooterHtml = `<footer class="dalil-print-footer">${PRINT_FOOTER}</footer>`;
+export const PRINT_FOOTER_CSS = `
+  .dalil-print-footer { margin-top: 10mm; padding-top: 3mm; border-top: 1px solid #999;
+    text-align: center; font-size: 10px; line-height: 1.6; color: #444;
+    font-family: "Segoe UI", Tahoma, sans-serif; }
+  @media print {
+    .dalil-print-footer { position: fixed; bottom: 0; left: 0; right: 0;
+      margin: 0; background: #fff; font-size: 8.5pt; }
+  }`;
 function esc(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -2141,6 +2153,7 @@ const PRINT_CSS = `
     .sign-row { gap: 8mm; margin-top: 5mm; }
     .sign-box { min-height: 36mm; padding: 3.5mm; font-size: 12.5pt; }
   }
+${PRINT_FOOTER_CSS}
 `;
 
 export function sheetToPrintHtml(sheet: SheetData, docTitle: string): string {
@@ -2170,6 +2183,7 @@ ${parasHtml(sheet.closing)}
 </div>
 <div class="place-date">${esc(sheet.placeDate)}</div>
 <div class="sign-row"><div class="sign-plain">${esc(sheet.signatureLabel)}</div>${stamp}</div>
+${printFooterHtml}
 </div></div></body></html>`;
 }
 
@@ -2238,11 +2252,13 @@ export function imagesToPrintHtml(
     .cover p { font-size: 17pt; }
     .page h2 { font-size: 17pt; margin-bottom: 5mm; }
   }
+${PRINT_FOOTER_CSS}
 </style></head><body>
 <div class="toolbar"><p>أوراق A4 واجدة للطبع — في إعدادات الطباعة اختار A4 وخلي الحجم 100%</p><button type="button" onclick="window.print()">اطبع الأوراق</button></div>
 <div class="page-wrap">
 <section class="page cover"><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></section>
 ${pages}
 </div>
+${printFooterHtml}
 </body></html>`;
 }
