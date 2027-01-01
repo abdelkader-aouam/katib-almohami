@@ -1,4 +1,4 @@
-// اختبارات حمايات Baron Avocat 2.8.0: مراجعة الطبع، صلاحيات الكاتب،
+// اختبارات حمايات Baron Avocat 2.8.1: مراجعة الطبع، صلاحيات الكاتب،
 // سجل التدقيق الثابت، النسخ الاحتياطية. حسابات وهمية محلية فقط.
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -43,10 +43,10 @@ ok(apiSrc.includes("ORDER BY backup_date DESC LIMIT 30"), "backup retention 30")
 const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
 ok(vercel.crons?.[0]?.path === "/api/cron/daily-backup" &&
    vercel.crons?.[0]?.schedule === "0 2 * * *", "vercel daily cron");
-ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.0", "version 2.8.0");
+ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.1", "version 2.8.1");
 const vj = JSON.parse(readFileSync("public/version.json", "utf8"));
-ok(vj.versionName === "2.8.0" && vj.versionCode === 22, "version.json 2.8.0 code stays 22");
-ok(apiSrc.includes("Date.now() + 60 * 1000"), "activation entry code stays 1 minute");
+ok(vj.versionName === "2.8.1" && vj.versionCode === 22, "version.json 2.8.1 code stays 22");
+ok(apiSrc.includes("Date.now() + 15 * 60 * 1000"), "activation entry code 15 minutes");
 
 /* ---------- سيرفر محلي بحسابات وهمية ---------- */
 const port = await new Promise((resolve) => {

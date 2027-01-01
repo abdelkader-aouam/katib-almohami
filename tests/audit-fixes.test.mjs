@@ -1,4 +1,4 @@
-// Audit blockers 2.8.0 — fake local accounts only.
+// Audit blockers 2.8.1 — fake local accounts only.
 import { spawn } from "node:child_process";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ ok(!app.includes('localStorage.setItem("clerk-account-token"'),"token not persis
 ok(app.includes('useState("صورة وثيقة")'),"upload default category");
 ok(JSON.parse(readFileSync("vercel.json","utf8")).headers?.[0]?.headers?.some(h=>h.key==="Content-Security-Policy"),"CSP header");
 ok(readFileSync(".gitignore","utf8").includes("*.keystore"),"gitignore keystore");
-ok(JSON.parse(readFileSync("package.json","utf8")).version==="2.8.0","version 2.8.0");
+ok(JSON.parse(readFileSync("package.json","utf8")).version==="2.8.1","version 2.8.1");
 const port=await new Promise(r=>{const s=net.createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>r(p));});});
 const dataFile=join(mkdtempSync(join(tmpdir(),"avocat-audit-")),"local.json");
 const env={...process.env,PORT:String(port),LOCAL_DATA_FILE:dataFile}; delete env.DATABASE_URL; delete env.CRON_SECRET;
@@ -88,7 +88,11 @@ try{
  // date validation
  ok((await call("saveTask",{id:null,title:"x",date:"2027-02-31"},law)).status===400,"invalid calendar date");
  // activation code single-use race (sequential second use)
- const code=(await must("adminCreateEntryCode",{},owner)).code;
+ const oldCode=(await must("adminCreateEntryCode",{},owner)).code;
+ const issued=await must("adminCreateEntryCode",{},owner);
+ ok(issued.expiresAt>Date.now()+14*60*1000 && issued.expiresAt<=Date.now()+15*60*1000+5000,"entry code valid 15 minutes");
+ ok((await call("register",{name:"قديم وهمي",username:"oldcode.test",password:"Pass1234",profession:"clerk",inviteCode:oldCode})).status!==200,"new entry code cancels old");
+ const code=issued.code;
  const regs=await Promise.all([call("register",{name:"واحد وهمي",username:"race1.test",password:"Pass1234",profession:"clerk",inviteCode:code}),
    call("register",{name:"جوج وهمي",username:"race2.test",password:"Pass1234",profession:"clerk",inviteCode:code})]);
  ok(regs.filter(r=>r.status===200).length===1,"activation code single use race");
