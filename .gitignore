@@ -1,3 +1,13 @@
+node_modules/
 data/
 .env
-node_modules/
+.env*.local
+.vercel/
+*.keystore
+*.jks
+.keystore-pass
+*-pass
+android-app/build/
+*.idsig
+.env.*
+!.env.example
