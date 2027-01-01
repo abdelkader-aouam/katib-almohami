@@ -287,27 +287,80 @@ function syncReminders(data: Data | null, settings?: ReminderSettings) {
   const sessionItems = !data || data.locked || !st.enabled ? [] : activeSessions(data)
     .filter((s) => !s.done && s.date >= today && s.date <= limit)
     .map((s) => ({ id: s.id, date: s.date, time: s.time || "", ...sessionLine(data, s) }));
-  // الآجال: تنبيه متكرر كل نهار (حتى 14 نهار قبل) حتى يتعلم «تدار».
-  const deadlineItems = !data || data.locked || !st.enabled ? [] : (data.deadlines || [])
-    .filter((d) => !d.done && d.date >= today)
-    .flatMap((d) => {
-      const c = data.cases.find((x) => x.id === d.caseId);
-      const client = c ? data.clients.find((x) => x.id === c.clientId)?.name ?? "" : "";
-      const out = [];
-      for (let i = 0; i <= 14; i++) {
-        const day = addDaysKey(d.date, -i);
-        if (day < today) break;
-        out.push({ id: 900000 + d.id * 20 + i, date: day, time: "",
+  // الآجال القانونية + أجل الملف + المهام: تنبيهات محلية في الـAPK
+  // حتى إلا كان مسدود (الجدولة كتتجدد ملي يتحل ويتزامن).
+  const extraItems = !data || data.locked || !st.enabled ? [] : [
+    ...(data.deadlines || []).filter((d) => !d.done && !d.handledAt && d.date >= today)
+      .map((d) => {
+        const c = data.cases.find((x) => x.id === d.caseId);
+        const client = c ? data.clients.find((x) => x.id === c.clientId)?.name ?? "" : "";
+        return { id: 900000 + d.id, date: d.date, time: d.time || "23:59",
           title: `أجل ${d.kind} — ${client}`,
-          body: `الأجل: ${fmtDay.format(parseKey(d.date))}${c ? ` · ${c.subject}` : ""} · علمو «تدار» ملي يسالي` });
-      }
-      return out;
-    });
-  const items = [...sessionItems, ...deadlineItems];
+          body: `الأجل: ${fmtDay.format(parseKey(d.date))} ${d.time || ""}${c ? ` · ${c.subject}` : ""}` };
+      }),
+    ...activeCases(data).filter((c) => c.deadlineDate && !c.deadlineHandledAt && c.deadlineDate >= today)
+      .map((c) => ({ id: 800000 + c.id, date: c.deadlineDate, time: c.deadlineTime || "23:59",
+        title: `أجل الملف — ${data.clients.find((x) => x.id === c.clientId)?.name ?? ""}`,
+        body: `${c.subject} · الأجل ${fmtDay.format(parseKey(c.deadlineDate))} ${c.deadlineTime}` })),
+    ...visibleTasks(data).filter((t) => !t.done && !t.handledAt && t.date >= today)
+      .map((t) => ({ id: 700000 + t.id, date: t.date, time: t.time || "23:59",
+        title: `مهمة: ${t.title}`, body: `الأجل ${fmtDay.format(parseKey(t.date))} ${t.time || ""}` })),
+  ];
+  const items = [...sessionItems, ...extraItems];
   try {
     b.scheduleReminders(JSON.stringify({ ...st, weekBefore: true, items }));
   } catch { /* التنبيهات ماشي شرط باش تخدم الابليكاسيو */ }
 }
+
+/* ---------- ألوان الآجال: أخضر باقي الوقت، برتقالي 48 ساعة، أحمر 24/فات ---------- */
+type DeadlineTone = "green" | "orange" | "red" | "done";
+function dueMsOf(date: string, time?: string): number {
+  if (!date) return Number.POSITIVE_INFINITY;
+  const d = parseKey(date);
+  const [hh = 23, mm = 59] = (time || "23:59").split(":").map(Number);
+  d.setHours(hh, mm, 0, 0);
+  return d.getTime();
+}
+function deadlineTone(date: string, time?: string, done?: boolean, handledAt?: number | null): DeadlineTone {
+  if (done || handledAt) return "done";
+  const left = dueMsOf(date, time) - Date.now();
+  if (left <= 24 * 3600e3) return "red";
+  if (left <= 48 * 3600e3) return "orange";
+  return "green";
+}
+function dueLabel(date: string, time?: string, done?: boolean, handledAt?: number | null): string {
+  if (done) return "تدار";
+  if (handledAt) return "تعامل معاه الأستاذ";
+  const left = dueMsOf(date, time) - Date.now();
+  if (left < 0) return "فات الأجل!";
+  if (left <= 24 * 3600e3) return "بقات 24 ساعة ولا قل";
+  if (left <= 48 * 3600e3) return "بقات 48 ساعة ولا قل";
+  if (left <= 7 * 24 * 3600e3) return "بقات سيمانة ولا قل";
+  return "باقي الوقت";
+}
+const TONE_CLS: Record<DeadlineTone, string> = {
+  green: "border-emerald-500 bg-emerald-500/10 text-emerald-300",
+  orange: "border-orange-500 bg-orange-500/15 text-orange-300",
+  red: "border-[var(--danger)] bg-[var(--danger-bg)] text-[var(--danger)]",
+  done: "border-[var(--border)] bg-[var(--surface-alt)] text-[var(--dim)]",
+};
+function DeadlineBadge({ date, time, done, handledAt, prefix }: {
+  date: string; time?: string; done?: boolean; handledAt?: number | null; prefix?: string;
+}) {
+  if (!date) return null;
+  const tone = deadlineTone(date, time, done, handledAt);
+  return (
+    <span data-deadline-tone={tone}
+      className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm font-extrabold ${TONE_CLS[tone]}`}>
+      <Icon d={I.clock} size={15} />
+      {prefix ? `${prefix}: ` : ""}{fmtDayShort.format(parseKey(date))}{time ? ` ${time}` : ""} · {dueLabel(date, time, done, handledAt)}
+    </span>
+  );
+}
+function isPastDue(date: string, time?: string): boolean {
+  return !!date && dueMsOf(date, time) < Date.now();
+}
+
 function monthSessions(data: Data, y: number, m: number): Session[] {
   const prefix = `${y}-${pad(m + 1)}-`;
   return activeSessions(data)
@@ -315,7 +368,12 @@ function monthSessions(data: Data, y: number, m: number): Session[] {
     .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
 }
 function escHtml(t: string): string {
-  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+const escAttr = escHtml;
+function safeFileUrl(url: string): string {
+  return /^data:(image\/(jpeg|png|webp|gif)|application\/pdf);base64,[A-Za-z0-9+/=\s]+$/.test(url) ? url : "";
 }
 function monthSessionsHtml(data: Data, y: number, m: number): string {
   const list = monthSessions(data, y, m);
@@ -379,7 +437,17 @@ interface PrintJob {
 let printGateListener: ((job: PrintJob) => void) | null = null;
 function requestPrintReview(job: PrintJob) {
   if (printGateListener) printGateListener(job);
-  else void job.run();
+  else job.onCancel?.(); // fail-closed: بلا شاشة مراجعة ما كيخرج والو
+}
+function reviewedExportText(title: string, text: string, run: () => Promise<void> | void): Promise<boolean> {
+  return new Promise((resolve) => {
+    requestPrintReview({
+      title,
+      previewHtml: `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${escHtml(title)}</title></head><body><pre style="white-space:pre-wrap;font-family:sans-serif;line-height:1.8">${escHtml(text)}</pre></body></html>`,
+      run: async () => { await run(); resolve(true); },
+      onCancel: () => resolve(false),
+    });
+  });
 }
 /** الطريق الوحيد لورقة طبع HTML: مراجعة أولا، من بعد مشاركة/تنزيل. */
 function reviewedPrintHtml(filename: string, html: string): Promise<string> {
@@ -408,7 +476,7 @@ function uploadedPdfWrapperHtml(file: ClientFile): string {
     + `h1{text-align:center;font-size:20px}iframe{width:100%;height:82vh;border:1px solid #999}`
     + `@media print{iframe{height:245mm}}</style></head><body>`
     + `<h1>${escHtml(file.title)}</h1>`
-    + `<iframe src="${file.url}" title="${escHtml(file.title)}"></iframe>`
+    + `<iframe sandbox="allow-same-origin" src="${escAttr(safeFileUrl(file.url))}" title="${escAttr(file.title)}"></iframe>`
     + `<script>window.onload=function(){window.print()}<\/script></body></html>`;
 }
 function reviewedPrintUploadedPdf(file: ClientFile) {
@@ -456,6 +524,7 @@ function PrintReviewGate() {
           </p>
         )}
         <iframe
+          sandbox=""
           title="معاينة الوثيقة قبل الطبع"
           srcDoc={preview}
           className="mt-3 min-h-[46vh] w-full flex-1 rounded-2xl border border-[var(--border)] bg-white"
@@ -904,7 +973,10 @@ function SessionRow({
           <span className="mt-1 block text-base text-[var(--ok)]">{session.result}</span>
         )}
       </span>
-      {session.done && <Badge tone="ok">دازت</Badge>}
+      <span className="flex shrink-0 flex-col items-end gap-1">
+        {session.done ? <Badge tone="ok">دازت</Badge>
+          : <DeadlineBadge date={session.date} time={session.time} handledAt={session.handledAt} />}
+      </span>
     </button>
   );
 }
@@ -1028,10 +1100,13 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
   const [ice, setIce] = useState(client?.ice ?? "");
   const [email, setEmail] = useState(client?.email ?? "");
   const [conflict, setConflict] = useState("");
+  const [conflictConfirmed, setConflictConfirmed] = useState(false);
+  const [clientRequestId] = useState(() => crypto.randomUUID());
   const [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: () =>
       api.saveClient({
+        clientRequestId, conflictConfirmed,
         token,
         id: client?.id ?? null,
         name: "",
@@ -1105,6 +1180,12 @@ function ClientForm({ client, token, onClose }: { client?: Client; token: string
         قلب على تضارب المصالح
       </button>
       {conflict && <p className="rounded-2xl bg-[var(--brass-bg)] px-4 py-3 font-semibold text-[var(--text)]">{conflict}</p>}
+      {conflict && conflict.includes("تنبيه") && (
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl bg-[var(--danger-bg)] px-4 font-bold text-[var(--danger)]">
+          <input type="checkbox" className="h-7 w-7" checked={conflictConfirmed} onChange={(e) => setConflictConfirmed(e.target.checked)} />
+          قلبت على التضارب/التكرار ومتأكد بغيت نحفظ
+        </label>
+      )}
       <Field label="ملاحظات">
         <textarea {...FIELDS.saveClient.notes} aria-label="ملاحظات" className={inputCls} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
@@ -1152,6 +1233,9 @@ function CaseForm({
   const [judge, setJudge] = useState(caseRow?.judge ?? "");
   const [stage, setStage] = useState(caseRow?.stage ?? "ابتدائي");
   const [conflict, setConflict] = useState("");
+  const [conflictConfirmed, setConflictConfirmed] = useState(false);
+  const [clientRequestId] = useState(() => crypto.randomUUID());
+  const [caseRequestId] = useState(() => crypto.randomUUID());
   const [caseType, setCaseType] = useState(caseRow?.caseType ?? "مدني");
   const [status, setStatus] = useState<CaseRow["status"]>(caseRow?.status ?? "open");
   const isOwner = !!data.office?.isOwner;
@@ -1161,6 +1245,10 @@ function CaseForm({
     caseRow?.assignedToId ? String(caseRow.assignedToId) : "",
   );
   const [notes, setNotes] = useState(caseRow?.notes ?? "");
+  const [deadlineDate, setDeadlineDate] = useState(caseRow?.deadlineDate ?? "");
+  const [deadlineTime, setDeadlineTime] = useState(caseRow?.deadlineTime ?? "");
+  const [deadlineReason, setDeadlineReason] = useState("");
+  const [confirmedPast, setConfirmedPast] = useState(false);
   const [sessionDate, setSessionDate] = useState("");
   const [sessionTime, setSessionTime] = useState("");
   const [err, setErr] = useState("");
@@ -1169,7 +1257,7 @@ function CaseForm({
       let clientId = Number(clientSel);
       if (clientSel === "new") {
         const created = await api.saveClient({
-          token,
+          token, clientRequestId, conflictConfirmed,
           id: null,
           name: "",
           firstName: newClientFirst.trim(),
@@ -1182,7 +1270,7 @@ function CaseForm({
         clientId = created.id;
       }
       const saved = await api.saveCase({
-        token,
+        token, clientRequestId: caseRequestId, conflictConfirmed,
         id: caseRow?.id ?? null,
         clientId,
         subject: subject.trim(),
@@ -1203,6 +1291,8 @@ function CaseForm({
         caseType,
         status,
         notes,
+        deadlineDate, deadlineTime,
+        deadlineChangeReason: deadlineReason.trim(), confirmedPast,
         ...(isOwner ? { assignedToId: assignedSel ? Number(assignedSel) : null } : {}),
       });
       if (!caseRow && sessionDate) {
@@ -1214,7 +1304,7 @@ function CaseForm({
           time: sessionTime,
           courtroom: "",
           result: "",
-          done: false,
+          done: false, confirmedPast,
         });
       }
       return saved.id;
@@ -1231,6 +1321,12 @@ function CaseForm({
     if (clientSel === "new" && !newClientFirst.trim() && !newClientLast.trim())
       return setErr("خاص الاسم والاسم العائلي ديال الموكّل الجديد");
     if (!subject.trim()) return setErr("خاص موضوع القضية");
+    if (!!deadlineDate !== !!deadlineTime) return setErr("أجل الملف خاصو التاريخ والساعة بجوج");
+    if (caseRow?.deadlineDate && (caseRow.deadlineDate !== deadlineDate || caseRow.deadlineTime !== deadlineTime) && !deadlineReason.trim())
+      return setErr("تبديل ولا تحييد أجل الملف خاصو سبب يتسجل في سجل التغييرات");
+    if (isPastDue(deadlineDate, deadlineTime) && !confirmedPast)
+      return setErr("تنبيه: أجل الملف فايت ديجا — علم «عارف أنه فايت» إلا متأكد");
+    if (sessionDate && !sessionTime) return setErr("أول جلسة خاصها ساعة واضحة");
     save.mutate();
   };
   return (
@@ -1320,6 +1416,12 @@ function CaseForm({
         </Field>
       </div>
       {conflict && <p className="rounded-2xl bg-[var(--danger-bg)] px-4 py-3 font-bold text-[var(--danger)]">{conflict}</p>}
+      {conflict && (
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl bg-[var(--danger-bg)] px-4 font-bold text-[var(--danger)]">
+          <input type="checkbox" className="h-7 w-7" checked={conflictConfirmed} onChange={(e) => setConflictConfirmed(e.target.checked)} />
+          قلبت على تضارب المصالح ومتأكد بغيت نحفظ
+        </label>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Field label="رقم المكتب">
           <input aria-label="رقم المكتب" className={inputCls} value={officeNumber} onChange={(e) => setOfficeNumber(e.target.value)} placeholder="مثال: 2026/45" />
@@ -1335,6 +1437,28 @@ function CaseForm({
         <Field label="القاضي المقرر">
           <input aria-label="القاضي المقرر" className={inputCls} value={judge} onChange={(e) => setJudge(e.target.value)} />
         </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <Field label="أجل الملف (التاريخ)">
+          <input aria-label="تاريخ أجل الملف" type="date" className={inputCls} value={deadlineDate} onChange={(e) => setDeadlineDate(e.target.value)} />
+        </Field>
+        <Field label="أجل الملف (الساعة)">
+          <input aria-label="ساعة أجل الملف" type="time" className={inputCls} value={deadlineTime} onChange={(e) => setDeadlineTime(e.target.value)} />
+        </Field>
+        {deadlineDate && <div className="col-span-2"><DeadlineBadge date={deadlineDate} time={deadlineTime} prefix="أجل الملف" /></div>}
+        {caseRow?.deadlineDate && (caseRow.deadlineDate !== deadlineDate || caseRow.deadlineTime !== deadlineTime) && (
+          <div className="col-span-2">
+            <Field label="علاش تبدل ولا تحيد الأجل؟ * (يتسجل في سجل التغييرات)">
+              <input aria-label="سبب تبديل أجل الملف" className={inputCls} value={deadlineReason} onChange={(e) => setDeadlineReason(e.target.value)} placeholder="مثال: تأجل بقرار المحكمة" />
+            </Field>
+          </div>
+        )}
+        {isPastDue(deadlineDate, deadlineTime) && (
+          <label className="col-span-2 flex min-h-12 cursor-pointer items-center gap-3 rounded-xl bg-[var(--danger-bg)] px-4 font-bold text-[var(--danger)]">
+            <input type="checkbox" className="h-7 w-7" checked={confirmedPast} onChange={(e) => setConfirmedPast(e.target.checked)} />
+            تنبيه: هاد الأجل فايت ديجا — عارف أنه فايت وبغيت نسجلو
+          </label>
+        )}
       </div>
       {!caseRow && (
         <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[var(--brass-bg)] p-4">
@@ -1395,10 +1519,12 @@ function SessionForm({
   const [result, setResult] = useState(session?.result ?? "");
   const [postponeReason, setPostponeReason] = useState(session?.postponeReason ?? "");
   const [done, setDone] = useState(session?.done ?? false);
+  const [changeReason, setChangeReason] = useState("");
+  const [confirmedPast, setConfirmedPast] = useState(false);
   const [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: () =>
-      api.saveSession({ token, id: session?.id ?? null, caseId, date, time, courtroom, result, done, postponeReason }),
+      api.saveSession({ token, id: session?.id ?? null, caseId, date, time, courtroom, result, done, postponeReason, changeReason: changeReason.trim(), confirmedPast }),
     onSuccess: () => {
       invalidate();
       onClose();
@@ -1408,6 +1534,11 @@ function SessionForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!date) return setErr("خاص تاريخ الجلسة");
+    if (!time) return setErr("الجلسة خاصها ساعة واضحة مع التاريخ");
+    if (session && (session.date !== date || session.time !== time) && !changeReason.trim())
+      return setErr("تبديل تاريخ ولا ساعة الجلسة خاصو سبب يتسجل في سجل التغييرات");
+    if (!done && isPastDue(date, time) && !confirmedPast)
+      return setErr("تنبيه: تاريخ الجلسة فايت ديجا — علم «عارف أنه فايت» إلا متأكد");
     save.mutate();
   };
   return (
@@ -1416,10 +1547,22 @@ function SessionForm({
         <Field label="تاريخ الجلسة *">
           <input aria-label="تاريخ الجلسة" type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
-        <Field label="الوقت">
+        <Field label="الوقت *">
           <input aria-label="وقت الجلسة" type="time" className={inputCls} value={time} onChange={(e) => setTime(e.target.value)} />
         </Field>
       </div>
+      {date && <DeadlineBadge date={date} time={time} done={done} prefix="الجلسة" />}
+      {session && (session.date !== date || session.time !== time) && (
+        <Field label="علاش تبدل تاريخ/ساعة الجلسة؟ * (يتسجل في سجل التغييرات)">
+          <input aria-label="سبب تبديل الجلسة" className={inputCls} value={changeReason} onChange={(e) => setChangeReason(e.target.value)} placeholder="مثال: تأجلت بقرار المحكمة" />
+        </Field>
+      )}
+      {!done && isPastDue(date, time) && (
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl bg-[var(--danger-bg)] px-4 font-bold text-[var(--danger)]">
+          <input type="checkbox" className="h-7 w-7" checked={confirmedPast} onChange={(e) => setConfirmedPast(e.target.checked)} />
+          تنبيه: هاد التاريخ فايت ديجا — عارف أنه فايت وبغيت نسجلو
+        </label>
+      )}
       <Field label="القاعة">
         <input {...FIELDS.saveSession.courtroom} aria-label="القاعة" className={inputCls} value={courtroom} onChange={(e) => setCourtroom(e.target.value)} placeholder="مثال: قاعة 3" />
       </Field>
@@ -1470,6 +1613,8 @@ function TaskForm({
   const [assigneeSel, setAssigneeSel] = useState<string>(
     task?.assigneeId ? String(task.assigneeId) : "",
   );
+  const [changeReason, setChangeReason] = useState("");
+  const [confirmedPast, setConfirmedPast] = useState(false);
   const [err, setErr] = useState("");
   const save = useMutation({
     mutationFn: () =>
@@ -1483,6 +1628,7 @@ function TaskForm({
         notes,
         assigneeId: assigneeSel ? Number(assigneeSel) : null,
         done: task?.done ?? false,
+        changeReason: changeReason.trim(), confirmedPast,
         token,
       }),
     onSuccess: () => {
@@ -1495,6 +1641,10 @@ function TaskForm({
     e.preventDefault();
     if (!title.trim()) return setErr("خاص شنو غادي تدير");
     if (!date) return setErr("خاص التاريخ");
+    if (task && (task.date !== date || task.time !== time) && !changeReason.trim())
+      return setErr("تبديل أجل المهمة خاصو سبب يتسجل في سجل التغييرات");
+    if (!task?.done && isPastDue(date, time || "23:59") && !confirmedPast)
+      return setErr("تنبيه: أجل المهمة فايت ديجا — علم «عارف أنه فايت» إلا متأكد");
     save.mutate();
   };
   const clientName = (id: number) => data.clients.find((c) => c.id === id)?.name ?? "";
@@ -1531,6 +1681,18 @@ function TaskForm({
           </button>
         ))}
       </div>
+      {date && <DeadlineBadge date={date} time={time || "23:59"} done={task?.done} handledAt={task?.handledAt} prefix="أجل المهمة" />}
+      {task && (task.date !== date || task.time !== time) && (
+        <Field label="علاش تبدل أجل المهمة؟ * (يتسجل في سجل التغييرات)">
+          <input aria-label="سبب تبديل أجل المهمة" className={inputCls} value={changeReason} onChange={(e) => setChangeReason(e.target.value)} />
+        </Field>
+      )}
+      {!task?.done && isPastDue(date, time || "23:59") && (
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl bg-[var(--danger-bg)] px-4 font-bold text-[var(--danger)]">
+          <input type="checkbox" className="h-7 w-7" checked={confirmedPast} onChange={(e) => setConfirmedPast(e.target.checked)} />
+          تنبيه: هاد الأجل فايت ديجا — عارف أنه فايت وبغيت نسجلو
+        </label>
+      )}
       <Field label="فين؟ (اختار المحكمة من بلاصتها: الابتدائية، الاستئنافية، التجارية… ولا كتب بلاصة أخرى)">
         <CourtPicker ariaLabel="فين" value={place} onChange={setPlace} allowCustom />
       </Field>
@@ -1701,7 +1863,7 @@ type VP = {
   openFile: (file: ClientFile, group: ClientFile[]) => void;
   setSheet: (s: Sheet) => void;
   toggleTask: (t: Task) => void;
-  confirmDelete: (label: string, fn: () => Promise<unknown>) => void;
+  confirmDelete: (label: string, fn: (reason: string) => Promise<unknown>, requireReason?: boolean) => void;
   goTab: (t: Tab) => void;
 };
 
@@ -1814,8 +1976,14 @@ function TodayView({ vp }: { vp: VP }) {
     .sort((a, b) => (a.u!.nextSessionDate).localeCompare(b.u!.nextSessionDate));
   const emptyAll = activeCases(vp.data).length === 0 && liveTasks.length === 0;
 
+  const overdueDeadlines = [
+    ...(vp.data.deadlines || []).filter((d) => !d.done && !d.handledAt && isPastDue(d.date, d.time)),
+    ...activeCases(vp.data).filter((c) => c.deadlineDate && !c.deadlineHandledAt && isPastDue(c.deadlineDate, c.deadlineTime)),
+    ...activeSessions(vp.data).filter((x) => !x.done && !x.handledAt && isPastDue(x.date, x.time)),
+  ];
+  const unreadNotifications = (vp.data.notifications || []).filter((n) => !n.readAt).length;
   const urgentCount =
-    overdue.length +
+    overdue.length + unreadNotifications +
     (vp.data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(vp.today, 7)).length;
   const activeCount = activeCases(vp.data).length;
   const upcomingCount = activeSessions(vp.data).filter((x) => x.date >= vp.today && !x.done).length;
@@ -1841,14 +2009,17 @@ function TodayView({ vp }: { vp: VP }) {
         {fmtDay.format(parseKey(vp.today))}
       </p>
       <ViewModeNotice vp={vp} />
-      {(vp.data.deadlines || []).some((d) => !d.done && d.date <= addDaysKey(vp.today, 7)) && (
+      {(overdueDeadlines.length > 0 || unreadNotifications > 0 ||
+        (vp.data.deadlines || []).some((d) => !d.done && d.date <= addDaysKey(vp.today, 7))) && (
         <button type="button" onClick={() => vp.goTab("deadlines")}
           className="mt-4 flex min-h-16 w-full items-center gap-3 rounded-3xl border-2 border-[var(--danger)] bg-[var(--danger-bg)] px-5 py-3 text-start">
           <span className="shrink-0 text-[var(--danger)]"><Icon d={I.alert} size={28} /></span>
           <span className="flex-1 text-lg font-extrabold text-[var(--danger)]">
-            {(vp.data.deadlines || []).filter((d) => !d.done && d.date < vp.today).length > 0
-              ? `كاين ${(vp.data.deadlines || []).filter((d) => !d.done && d.date < vp.today).length} أجل فات وما تعلمش «تدار»!`
-              : `كاين ${(vp.data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(vp.today, 7)).length} أجل في السيمانة الجاية`}
+            {overdueDeadlines.length > 0
+              ? `كاين ${overdueDeadlines.length} أجل فات وباقي بالأحمر حتى يتعامل معاه الأستاذ!`
+              : unreadNotifications > 0
+                ? `كاين ${unreadNotifications} تنبيه أجل جديد ما تقراش`
+                : `كاين ${(vp.data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(vp.today, 7)).length} أجل في السيمانة الجاية`}
           </span>
           <Icon d={I.chevL} size={22} />
         </button>
@@ -1924,7 +2095,10 @@ function TodayView({ vp }: { vp: VP }) {
             </span>
           </span>
           <span className="baron-next-gavel" aria-hidden="true"><Icon d={I.gavel} size={34} /></span>
-          <span className="shrink-0 rounded-xl border border-[var(--gold-line)] px-3 py-1.5 text-base font-bold text-[var(--brass)]">التفاصيل <Icon d={I.chevL} size={16} /></span>
+            <span className="flex shrink-0 flex-col items-end gap-1">
+              <DeadlineBadge date={nextSession.date} time={nextSession.time} handledAt={nextSession.handledAt} />
+              <span className="rounded-xl border border-[var(--gold-line)] px-3 py-1.5 text-base font-bold text-[var(--brass)]">التفاصيل <Icon d={I.chevL} size={16} /></span>
+            </span>
         </button>
       )}
 
@@ -2210,7 +2384,9 @@ function PlanningView({ vp }: { vp: VP }) {
           className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#1faa55] text-lg font-bold text-white"
           onClick={() => {
             const text = monthSessionsText(vp.data, cursor.y, cursor.m);
-            window.location.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+            void reviewedExportText("جلسات الشهر — واتساب", text, () => {
+              window.location.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+            });
           }}
         >
           صيفط في واتساب
@@ -2439,6 +2615,23 @@ function CaseCard({ vp, caseRow }: { vp: VP; caseRow: CaseRow }) {
         ) : (
           caseRow.status === "open" && !caseRow.archived && <Badge tone="dim">ما كاينة حتى جلسة مرتبة</Badge>
         )}
+        {next && !caseRow.archived && (
+          <DeadlineBadge date={next.date} time={next.time} handledAt={next.handledAt} prefix="الجلسة" />
+        )}
+        {caseRow.deadlineDate && !caseRow.archived && (
+          <DeadlineBadge date={caseRow.deadlineDate} time={caseRow.deadlineTime}
+            handledAt={caseRow.deadlineHandledAt} prefix="أجل الملف" />
+        )}
+        {!caseRow.deadlineDate && caseRow.status === "open" && !caseRow.archived && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--danger)] bg-[var(--danger-bg)] px-3 py-1 text-sm font-extrabold text-[var(--danger)]">
+            ما كاينش أجل واضح للملف
+          </span>
+        )}
+        {(vp.data.deadlines || []).filter((d) => d.caseId === caseRow.id && !d.done && !d.handledAt)
+          .sort((a, b) => dueMsOf(a.date, a.time) - dueMsOf(b.date, b.time)).slice(0, 1)
+          .map((d) => (
+            <DeadlineBadge key={d.id} date={d.date} time={d.time} prefix={`أجل ${d.kind}`} />
+          ))}
         {missing > 0 && <Badge tone="danger">{missing} وثائق ناقصة</Badge>}
         {latestUpdate(caseRow) && (
           <Badge tone="dim">آخر إجراء: {latestUpdate(caseRow)!.action}</Badge>
@@ -2767,9 +2960,8 @@ function TasksView({ vp }: { vp: VP }) {
                           type="button"
                           aria-label={`حيد المهمة: ${t.title}`}
                           onClick={() =>
-                            vp.confirmDelete(`تحيد المهمة «${t.title}»؟`, () =>
-                              api.deleteTask({ id: t.id, token: vp.token }),
-                            )
+                            vp.confirmDelete(`تحيد المهمة «${t.title}»؟`, (reason) =>
+                              api.deleteTask({ id: t.id, token: vp.token, reason }), true)
                           }
                           className="mt-1 flex min-h-11 items-center gap-1 px-2 text-base font-semibold text-[var(--danger)]"
                         >
@@ -3134,7 +3326,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
                     aria-label="حيد الجلسة"
                     className="flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
                     onClick={() =>
-                      vp.confirmDelete("تحيد هاد الجلسة؟", () => api.deleteSession({ token: vp.token, id: s.id }))
+                      vp.confirmDelete("تحيد هاد الجلسة؟", (reason) => api.deleteSession({ token: vp.token, id: s.id, reason }), true)
                     }
                   >
                     <Icon d={I.trash} size={18} /> حيد
@@ -3903,13 +4095,15 @@ function UploadForm({
   const [newCin, setNewCin] = useState("");
   const [caseSel, setCaseSel] = useState<string>(presetCaseId ? String(presetCaseId) : "");
   const [newCaseSubject, setNewCaseSubject] = useState("");
-  const [category, setCategory] = useState(FILE_CATEGORIES[9] ?? "صورة وثيقة");
+  const [category, setCategory] = useState("صورة وثيقة");
   const [archiveYear, setArchiveYear] = useState(String(new Date().getFullYear()));
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [picked, setPicked] = useState<File[]>([]);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
+  const [conflictConfirmed, setConflictConfirmed] = useState(false);
+  const [uploadRequestIds] = useState(() => new Map<string,string>());
 
   const clientCases =
     clientSel === "new" ? [] : data.cases.filter((c) => c.clientId === Number(clientSel));
@@ -3938,8 +4132,10 @@ function UploadForm({
         setBusy(`كيترفع ${i + 1} من ${picked.length}…`);
         const prepared = await prepareUpload(file);
         const baseTitle = title.trim() || category;
+        const reqKey = `${i}:${file.name}:${file.size}:${file.lastModified}`;
+        if (!uploadRequestIds.has(reqKey)) uploadRequestIds.set(reqKey, crypto.randomUUID());
         const result = await api.uploadClientFile({
-          token,
+          token, clientRequestId: uploadRequestIds.get(reqKey), conflictConfirmed,
           clientId,
           newClientFirstName: clientId ? "" : newFirst.trim(),
           newClientLastName: clientId ? "" : newLast.trim(),
@@ -4128,6 +4324,12 @@ function UploadForm({
 
       <Field label="ملاحظات (اختياري)">
         <textarea {...FIELDS.uploadClientFile.notes} aria-label="ملاحظات الوثيقة" className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        {clientSel === "new" && (
+          <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl bg-[var(--surface-alt)] px-4 font-bold text-[var(--text)]">
+            <input type="checkbox" className="h-7 w-7" checked={conflictConfirmed} onChange={(e) => setConflictConfirmed(e.target.checked)} />
+            قلبت على تضارب/تكرار الموكّل الجديد (إلا بان تنبيه)
+          </label>
+        )}
       </Field>
       <FormError msg={err} />
       <button type="submit" className={primaryBtn} disabled={!!busy}>
@@ -4605,8 +4807,8 @@ function TemplateForm({
     const text = sheetToText(sheet);
     setErr("");
     setNotice("");
-    // Synchronous selection copy first: it works inside the app frame
-    // where the async Clipboard API is refused on the phone.
+    const approved = await reviewedExportText(docTitle, text, () => undefined);
+    if (!approved) return;
     if (copyViaSelection(text)) {
       setManualCopy("");
       setNotice("تنسخ نص الوثيقة. لصقو فين بغيتي.");
@@ -5647,7 +5849,7 @@ function TeamPage({
   data: Data;
   token: string;
   onClose: () => void;
-  confirmDelete: (label: string, fn: () => Promise<unknown>) => void;
+  confirmDelete: (label: string, fn: (reason: string) => Promise<unknown>, requireReason?: boolean) => void;
 }) {
   const invalidate = useInvalidate();
   const office = data.office;
@@ -7522,54 +7724,112 @@ const PROCEDURE_KINDS = ["التبليغ", "المفوض القضائي", "ال�
 
 function DeadlineRow({ vp, d }: { vp: VP; d: Deadline }) {
   const invalidate = useInvalidate();
+  const [editing, setEditing] = useState(false);
+  const [err, setErr] = useState("");
   const c = vp.data.cases.find((x) => x.id === d.caseId);
   const client = c ? vp.data.clients.find((x) => x.id === c.clientId) : undefined;
-  const overdue = !d.done && d.date < vp.today;
-  const soon = !d.done && d.date >= vp.today && d.date <= addDaysKey(vp.today, 7);
+  const tone = deadlineTone(d.date, d.time, d.done, d.handledAt);
+  const overdue = tone === "red" && isPastDue(d.date, d.time);
+  const isOwner = !!vp.data.office?.isOwner;
   const toggle = useMutation({
     mutationFn: () => api.toggleDeadline({ token: vp.token, id: d.id, done: !d.done }),
     onSuccess: invalidate,
+    onError: (e) => setErr(e.message),
+  });
+  const handle = useMutation({
+    mutationFn: (mode: "acknowledge" | "close") =>
+      api.handleOverdue({ token: vp.token, kind: "deadline", sourceId: d.id, mode, note: "" }),
+    onSuccess: invalidate,
+    onError: (e) => setErr(e.message),
   });
   return (
-    <div className={`rounded-2xl border p-4 ${overdue ? "border-[var(--danger)] bg-[var(--danger-bg)]" : soon ? "border-[var(--brass)] bg-[var(--brass-bg)]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+    <div data-deadline-tone={tone}
+      className={`rounded-2xl border-2 p-4 ${tone === "red" ? "border-[var(--danger)] bg-[var(--danger-bg)]"
+        : tone === "orange" ? "border-orange-500 bg-orange-500/10"
+        : tone === "green" ? "border-emerald-600 bg-emerald-500/10"
+        : "border-[var(--border)] bg-[var(--surface)]"}`}>
       <div className="flex items-center justify-between gap-3">
         <p className="text-lg font-bold text-[var(--text)]">
-          أجل {d.kind} · {dayLabel(d.date, vp.today)} {fmtDayShort.format(parseKey(d.date))}
+          أجل {d.kind} · {dayLabel(d.date, vp.today)} {fmtDayShort.format(parseKey(d.date))} {d.time}
         </p>
-        {d.done ? <Badge tone="ok">تدار</Badge> : overdue ? <Badge tone="danger">فات الأجل!</Badge> : soon ? <Badge tone="brass">قريب</Badge> : <Badge tone="dim">جاي</Badge>}
+        <DeadlineBadge date={d.date} time={d.time} done={d.done} handledAt={d.handledAt} />
       </div>
       <button type="button" className="mt-1 block text-start text-base text-[var(--dim)]"
         onClick={() => c && vp.openCase(c.id)}>
         {client?.name ?? ""}{c ? ` · ${c.subject}` : ""}{c && fullCaseNumber(c) ? ` · ${fullCaseNumber(c)}` : ""}
       </button>
       {d.note && <p className="mt-1 text-base text-[var(--text)]">{d.note}</p>}
+      {overdue && !isOwner && (
+        <p className="mt-2 font-bold text-[var(--danger)]">
+          هاد الأجل فات وباقي بالأحمر حتى يتعامل معاه الأستاذ بنفسو.
+        </p>
+      )}
+      <FormError msg={err} />
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" disabled={toggle.isPending}
-          className={`min-h-11 rounded-xl px-4 text-base font-bold ${d.done ? "bg-[var(--surface-alt)] text-[var(--text)]" : "bg-[var(--ok)] text-white"}`}
-          onClick={() => toggle.mutate()}>
-          {d.done ? "رجع الأجل" : "تدار"}
-        </button>
-        {vp.data.office?.isOwner && vp.arrange && (
+        {(!overdue || isOwner) && (
+          <button type="button" disabled={toggle.isPending}
+            className={`min-h-11 rounded-xl px-4 text-base font-bold ${d.done ? "bg-[var(--surface-alt)] text-[var(--text)]" : "bg-[var(--ok)] text-white"}`}
+            onClick={() => toggle.mutate()}>
+            {d.done ? "رجع الأجل" : "تدار"}
+          </button>
+        )}
+        {overdue && isOwner && (
+          <>
+            <button type="button" disabled={handle.isPending}
+              className="min-h-11 rounded-xl bg-[var(--danger)] px-4 text-base font-extrabold text-white"
+              onClick={() => handle.mutate("acknowledge")}>
+              أنا الأستاذ، تعاملت معاه
+            </button>
+            <button type="button" disabled={handle.isPending}
+              className="min-h-11 rounded-xl bg-[var(--ok)] px-4 text-base font-bold text-white"
+              onClick={() => handle.mutate("close")}>
+              تعاملت وسد الأجل
+            </button>
+          </>
+        )}
+        {vp.arrange && !d.done && (
+          <button type="button" className="min-h-11 rounded-xl bg-[var(--surface-alt)] px-4 text-base font-bold text-[var(--text)]"
+            onClick={() => setEditing(!editing)}>
+            {editing ? "سد التعديل" : "بدل الأجل"}
+          </button>
+        )}
+        {isOwner && vp.arrange && (
           <button type="button" className="flex min-h-11 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
-            onClick={() => vp.confirmDelete("تحيد هاد الأجل؟", () => api.deleteDeadline({ token: vp.token, id: d.id }))}>
+            onClick={() => vp.confirmDelete("تحيد هاد الأجل؟", (reason) =>
+              api.deleteDeadline({ token: vp.token, id: d.id, reason }), true)}>
             <Icon d={I.trash} size={18} /> حيد
           </button>
         )}
       </div>
+      {editing && (
+        <div className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <DeadlineForm vp={vp} presetCaseId={d.caseId} existing={d} onClose={() => setEditing(false)} />
+        </div>
+      )}
     </div>
   );
 }
 
-function DeadlineForm({ vp, presetCaseId, onClose }: { vp: VP; presetCaseId?: number; onClose: () => void }) {
+function DeadlineForm({ vp, presetCaseId, existing, onClose }: {
+  vp: VP; presetCaseId?: number; existing?: Deadline; onClose: () => void;
+}) {
   const invalidate = useInvalidate();
-  const [caseId, setCaseId] = useState(presetCaseId ? String(presetCaseId) : vp.data.cases[0] ? String(vp.data.cases[0].id) : "");
-  const [kind, setKind] = useState("استئناف");
-  const [date, setDate] = useState("");
-  const [note, setNote] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const [caseId, setCaseId] = useState(existing ? String(existing.caseId)
+    : presetCaseId ? String(presetCaseId) : vp.data.cases[0] ? String(vp.data.cases[0].id) : "");
+  const [kind, setKind] = useState(existing?.kind ?? "استئناف");
+  const [date, setDate] = useState(existing?.date ?? "");
+  const [time, setTime] = useState(existing?.time ?? "");
+  const [note, setNote] = useState(existing?.note ?? "");
+  const [confirmed, setConfirmed] = useState(!!existing);
+  const [changeReason, setChangeReason] = useState("");
+  const [confirmedPast, setConfirmedPast] = useState(false);
   const [err, setErr] = useState("");
+  const dateTimeChanged = !!existing && (existing.date !== date || existing.time !== time);
   const save = useMutation({
-    mutationFn: () => api.saveDeadline({ token: vp.token, id: null, caseId: Number(caseId), kind, date, note, confirmed }),
+    mutationFn: () => api.saveDeadline({
+      token: vp.token, id: existing?.id ?? null, caseId: Number(caseId), kind, date, time,
+      note, confirmed, changeReason: changeReason.trim(), confirmedPast,
+    }),
     onSuccess: () => { invalidate(); onClose(); },
     onError: (e) => setErr(e.message),
   });
@@ -7578,12 +7838,17 @@ function DeadlineForm({ vp, presetCaseId, onClose }: { vp: VP; presetCaseId?: nu
       e.preventDefault();
       if (!caseId) return setErr("اختار الملف");
       if (!date) return setErr("دخل تاريخ الأجل بنفسك");
+      if (!time) return setErr("الأجل خاصو ساعة واضحة مع التاريخ");
       if (!confirmed) return setErr("خاص المحامي يأكد التاريخ بنفسو");
+      if (dateTimeChanged && !changeReason.trim())
+        return setErr("تبديل الأجل خاصو سبب يتسجل في سجل التغييرات");
+      if (isPastDue(date, time) && !confirmedPast)
+        return setErr("تنبيه: هاد الأجل فايت ديجا — علم «عارف أنه فايت» إلا متأكد");
       save.mutate();
     }}>
       <p className="rounded-2xl bg-[var(--danger-bg)] px-4 py-3 font-bold text-[var(--danger)]">
-        الأجل أخطر حاجة: التطبيق ما كيحسب حتى تاريخ بوحدو. المحامي هو اللي يدخل التاريخ ويأكدو،
-        والتنبيه غادي يتكرر كل نهار حتى يتعلم «تدار».
+        الأجل أخطر حاجة: التطبيق ما كيحسب حتى تاريخ بوحدو. المحامي هو اللي يدخل التاريخ والساعة ويأكدهم،
+        والتنبيه كيوصل قبل سيمانة، قبل 48 ساعة، وقبل 24 ساعة.
       </p>
       <Field label="الملف *">
         <select aria-label="ملف الأجل" className={inputCls} value={caseId} onChange={(e) => setCaseId(e.target.value)}>
@@ -7593,7 +7858,7 @@ function DeadlineForm({ vp, presetCaseId, onClose }: { vp: VP; presetCaseId?: nu
           })}
         </select>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-3 gap-3">
         <Field label="نوع الأجل">
           <select aria-label="نوع الأجل" className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>
             {DEADLINE_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
@@ -7602,32 +7867,160 @@ function DeadlineForm({ vp, presetCaseId, onClose }: { vp: VP; presetCaseId?: nu
         <Field label="تاريخ الأجل *">
           <input aria-label="تاريخ الأجل" type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
+        <Field label="ساعة الأجل *">
+          <input aria-label="ساعة الأجل" type="time" className={inputCls} value={time} onChange={(e) => setTime(e.target.value)} />
+        </Field>
       </div>
+      {date && <DeadlineBadge date={date} time={time} prefix="الأجل" />}
+      {dateTimeChanged && (
+        <Field label="علاش تبدل الأجل؟ * (يتسجل في سجل التغييرات: شكون، إمتى، وعلاش)">
+          <input aria-label="سبب تبديل الأجل" className={inputCls} value={changeReason}
+            onChange={(e) => setChangeReason(e.target.value)} placeholder="مثال: تأجل بقرار المحكمة" />
+        </Field>
+      )}
+      {isPastDue(date, time) && (
+        <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl bg-[var(--danger-bg)] px-4 text-lg font-bold text-[var(--danger)]">
+          <input type="checkbox" className="h-7 w-7" checked={confirmedPast} onChange={(e) => setConfirmedPast(e.target.checked)} />
+          تنبيه: هاد الأجل فايت ديجا — عارف أنه فايت وبغيت نسجلو
+        </label>
+      )}
       <Field label="ملاحظة">
         <input aria-label="ملاحظة الأجل" className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: آخر نهار للاستئناف من تاريخ التبليغ" />
       </Field>
       <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-lg font-bold text-[var(--text)]">
         <input type="checkbox" className="h-7 w-7 accent-[var(--danger)]" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        أنا المحامي، أكدت هاد التاريخ بنفسي
+        أنا المحامي، أكدت هاد التاريخ والساعة بنفسي
       </label>
       <FormError msg={err} />
-      <button type="submit" className={primaryBtn} disabled={save.isPending}>زيد الأجل</button>
+      <button type="submit" className={primaryBtn} disabled={save.isPending}>
+        {existing ? "حفظ تبديل الأجل" : "زيد الأجل"}
+      </button>
     </form>
+  );
+}
+
+/* مركز التنبيهات + إذن الإشعارات (Web Push في المتصفح/PWA،
+   تنبيهات محلية في الـAPK، وFCM من بعد إلا تصايب Firebase). */
+function urlBase64ToUint8Array(base64: string): Uint8Array {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+function NotificationsCard({ vp }: { vp: VP }) {
+  const invalidate = useInvalidate();
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const notifications = vp.data.notifications || [];
+  const unread = notifications.filter((n) => !n.readAt);
+  const inApp = Boolean(rawDalilBridge());
+  const markRead = useMutation({
+    mutationFn: () => api.markNotificationsRead({ token: vp.token }),
+    onSuccess: invalidate,
+  });
+  const enablePush = async () => {
+    setBusy(true); setMsg("");
+    try {
+      if (inApp) {
+        try { rawDalilBridge()?.requestNotificationPermission?.(); } catch { /* */ }
+        setMsg("في الـAPK التنبيهات محلية من التيليفون (قبل سيمانة، نهار قبل، وصباح الأجل) وخدامه والتطبيق مسدود. الدفع من السيرفر للـAPK خاصو Firebase (FCM) يتصايب من بعد.");
+        return;
+      }
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        setMsg("هاد المتصفح ما كيدعمش إشعارات Push. ثبت التطبيق في الشاشة الرئيسية ولا جرب Chrome.");
+        return;
+      }
+      const cfg = await api.pushConfig({ token: vp.token });
+      if (!cfg.configured || !cfg.publicKey) {
+        setMsg("إشعارات Push باقي ما تضبطاتش في السيرفر (مفاتيح VAPID). التنبيهات داخل التطبيق خدامة، وفاش تضبط غادي توصلك حتى والتطبيق مسدود.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setMsg("ما سمحتيش بالإشعارات. إلا بغيتي التنبيه يوصلك والتطبيق مسدود، سمح بيها من إعدادات المتصفح.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(cfg.publicKey) as BufferSource,
+      });
+      const json = sub.toJSON();
+      await api.pushSubscribe({
+        token: vp.token, provider: "webpush", endpoint: sub.endpoint,
+        keys: json.keys || {}, userAgent: navigator.userAgent,
+      });
+      setMsg("صافي، الإشعارات خدامة: غادي يوصلك التنبيه قبل سيمانة، قبل 48 ساعة، وقبل 24 ساعة، حتى والتطبيق مسدود.");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "وقع مشكل في تفعيل الإشعارات");
+    } finally { setBusy(false); }
+  };
+  return (
+    <section className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xl font-bold text-[var(--text)]">
+          مركز التنبيهات{unread.length ? ` (${unread.length} جديد)` : ""}
+        </h2>
+        {unread.length > 0 && (
+          <button type="button" disabled={markRead.isPending}
+            className="min-h-11 rounded-xl bg-[var(--surface-alt)] px-4 font-bold text-[var(--text)]"
+            onClick={() => markRead.mutate()}>
+            علم الكل تقرا
+          </button>
+        )}
+      </div>
+      <p className="mt-1 text-base text-[var(--dim)]">
+        التنبيهات على 3 مراحل: قبل الأجل بسيمانة، قبل 48 ساعة، وقبل 24 ساعة.
+        كتوصل للأستاذ، وللكاتب إلا كان الملف ولا المهمة مسندة ليه.
+      </p>
+      <button type="button" disabled={busy} onClick={enablePush}
+        className={`${primaryBtn} mt-3 w-full`}>
+        <Icon d={I.bell} /> فعل الإشعارات باش توصلك والتطبيق مسدود
+      </button>
+      {msg && <p className="mt-2 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 font-semibold text-[var(--text)]">{msg}</p>}
+      {notifications.length === 0 ? (
+        <p className="mt-3 text-base text-[var(--dim)]">ما كاين حتى تنبيه حتى دابا.</p>
+      ) : (
+        <div className="mt-3 flex flex-col gap-2">
+          {notifications.slice(0, 30).map((n) => (
+            <button key={n.id} type="button"
+              onClick={() => { if (n.caseId) vp.openCase(n.caseId); }}
+              className={`rounded-2xl border p-3 text-start ${n.stage === "overdue" || n.stage === "24h"
+                ? "border-[var(--danger)] bg-[var(--danger-bg)]"
+                : n.stage === "48h" ? "border-orange-500 bg-orange-500/10"
+                : "border-emerald-600 bg-emerald-500/10"} ${n.readAt ? "opacity-70" : ""}`}>
+              <span className="block font-extrabold text-[var(--text)]">
+                {n.readAt ? "" : "جديد · "}{n.title}
+              </span>
+              <span className="block text-base text-[var(--dim)]">{n.body}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
 function DeadlinesView({ vp }: { vp: VP }) {
   const [showForm, setShowForm] = useState(false);
   const list = [...(vp.data.deadlines || [])].sort((a, b) =>
-    Number(a.done) - Number(b.done) || a.date.localeCompare(b.date));
-  const open = list.filter((d) => !d.done);
+    Number(a.done || !!a.handledAt) - Number(b.done || !!b.handledAt) ||
+    dueMsOf(a.date, a.time) - dueMsOf(b.date, b.time));
+  const open = list.filter((d) => !d.done && !d.handledAt);
+  const overdue = open.filter((d) => isPastDue(d.date, d.time));
   return (
     <div>
-      <h1 className="text-3xl font-bold text-[var(--text)]">الآجال</h1>
+      <h1 className="text-3xl font-bold text-[var(--text)]">الآجال والتنبيهات</h1>
       <p className="mt-2 text-lg text-[var(--dim)]">
-        الاستئناف، التعرض، النقض، التقادم — المحامي يدخل ويأكد، والتنبيه يتكرر حتى «تدار».
+        الاستئناف، التعرض، النقض، التقادم — بالتاريخ والساعة.
+        أخضر باقي الوقت، برتقالي بقات 48 ساعة، أحمر بقات 24 ساعة ولا فات.
       </p>
       <ViewModeNotice vp={vp} />
+      <NotificationsCard vp={vp} />
+      {overdue.length > 0 && (
+        <p className="mt-4 rounded-3xl border-2 border-[var(--danger)] bg-[var(--danger-bg)] px-5 py-4 text-lg font-extrabold text-[var(--danger)]">
+          كاين {overdue.length} أجل فات وباقي بالأحمر حتى يتعامل معاه الأستاذ بنفسو.
+        </p>
+      )}
       {vp.arrange && (
         <button type="button" className={`${primaryBtn} mt-4`} onClick={() => setShowForm(!showForm)}>
           {showForm ? "سد" : "+ زيد أجل"}
@@ -7641,16 +8034,16 @@ function DeadlinesView({ vp }: { vp: VP }) {
       <SectionTitle>آجال باقية ({open.length})</SectionTitle>
       {open.length === 0 ? (
         <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
-          ما كاين حتى أجل باقي. ملي يكون عندك أجل، زيدو هنا بتأكيدك.
+          ما كاين حتى أجل باقي. ملي يكون عندك أجل، زيدو هنا بالتاريخ والساعة وبتأكيدك.
         </p>
       ) : (
         <div className="flex flex-col gap-3">{open.map((d) => <DeadlineRow key={d.id} vp={vp} d={d} />)}</div>
       )}
-      {list.some((d) => d.done) && (
+      {list.some((d) => d.done || d.handledAt) && (
         <>
-          <SectionTitle>آجال تدارت</SectionTitle>
+          <SectionTitle>آجال تدارت / تعامل معاها الأستاذ</SectionTitle>
           <div className="flex flex-col gap-3">
-            {list.filter((d) => d.done).map((d) => <DeadlineRow key={d.id} vp={vp} d={d} />)}
+            {list.filter((d) => d.done || d.handledAt).map((d) => <DeadlineRow key={d.id} vp={vp} d={d} />)}
           </div>
         </>
       )}
@@ -8235,7 +8628,7 @@ function SettingsPage({
         </section>
 
         <RemindersCard data={data} />
-        {data.office?.isOwner && <FeesCard data={data} token={token} />}
+        {data.office?.isOwner && data.account?.profession === "lawyer" && <FeesCard data={data} token={token} />}
         <SecurityCard data={data} token={token} />
 
         <div className="mt-5 flex flex-col gap-3">
@@ -8531,29 +8924,25 @@ export function App() {
   const [showTerms, setShowTerms] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showTeam, setShowTeam] = useState(false);
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, setTab] = useState<Tab>(() => {
+    // ملي يبرك على إشعار Push كيتحل على شاشة الآجال نيشان
+    try {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      return t === "deadlines" ? "deadlines" : "today";
+    } catch { return "today"; }
+  });
   const [openCaseId, setOpenCaseId] = useState<number | null>(null);
   const [openClientId, setOpenClientId] = useState<number | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [viewer, setViewer] = useState<{ fileId: number; groupIds: number[] } | null>(null);
-  const [confirm, setConfirm] = useState<{ label: string; fn: () => Promise<unknown> } | null>(null);
+  const [confirm, setConfirm] = useState<{ label: string; fn: (reason: string) => Promise<unknown>; requireReason?: boolean } | null>(null);
+  const [confirmReason, setConfirmReason] = useState("");
   const [confirmErr, setConfirmErr] = useState("");
-  const [token, setToken] = useState<string>(() => {
-    try {
-      return localStorage.getItem("clerk-account-token") ?? "";
-    } catch {
-      return "";
-    }
-  });
-
+  // التوكن غير في الذاكرة؛ الجلسة الدائمة في كوكي HttpOnly عند السيرفر.
+  const [token, setToken] = useState<string>("");
   const saveToken = (t: string) => {
     setToken(t);
-    try {
-      if (t) localStorage.setItem("clerk-account-token", t);
-      else localStorage.removeItem("clerk-account-token");
-    } catch {
-      /* storage unavailable */
-    }
+    try { localStorage.removeItem("clerk-account-token"); } catch { /* */ }
   };
 
   const query = useQuery({
@@ -8575,7 +8964,7 @@ export function App() {
     if (!query.data || query.isPlaceholderData) return;
     if (query.data.sessionToken && query.data.sessionToken !== token) {
       saveToken(query.data.sessionToken);
-    } else if (query.data.locked && token) {
+    } else if (query.data.locked && token && !query.data.subscriptionExpired) {
       saveToken("");
     }
     // saveToken is stable enough for this sync; token/query drive it.
@@ -8649,9 +9038,10 @@ export function App() {
             toggle.mutate(t);
           }
         },
-        confirmDelete: (label, fn) => {
+        confirmDelete: (label, fn, requireReason) => {
           setConfirmErr("");
-          setConfirm({ label, fn });
+          setConfirmReason("");
+          setConfirm({ label, fn, requireReason });
         },
         goTab: (t) => {
           setOpenCaseId(null);
@@ -8677,6 +9067,17 @@ export function App() {
     }
     if (data.needsSetup) {
       return <SetupScreen data={data} onToken={saveToken} />;
+    }
+    if (data.subscriptionExpired) {
+      return (
+        <div dir="rtl" lang="ar" className="flex min-h-dvh-safe items-center justify-center bg-[var(--bg)] px-4">
+          <div className="w-full max-w-md rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
+            <h1 className="text-2xl font-extrabold text-[var(--text)]">سالات مدة الاشتراك</h1>
+            <p className="mt-3 text-lg font-semibold leading-relaxed text-[var(--dim)]">{data.subscriptionMessage}</p>
+            <button type="button" className={`${primaryBtn} mt-5 w-full`} onClick={() => logout.mutate()}>خروج</button>
+          </div>
+        </div>
+      );
     }
     return (
       <LoginScreen data={data} onToken={saveToken} onAdmin={() => setShowAdmin(true)} />
@@ -8716,8 +9117,8 @@ export function App() {
                 className="baron-header-circle">
                 <Icon d={I.bell} size={25} />
                 {(() => {
-                  const n = (data.deadlines || []).filter((d) => !d.done && d.date <= addDaysKey(today, 7)).length
-                    + visibleTasks(data).filter((x) => !x.done && x.date < today).length;
+                  const n = (data.notifications || []).filter((x) => !x.readAt).length
+                    + (data.deadlines || []).filter((d) => !d.done && !d.handledAt && isPastDue(d.date, d.time)).length;
                   return n > 0 ? (
                     <span className="baron-badge">{n}</span>
                   ) : null;
@@ -9018,6 +9419,13 @@ export function App() {
         <Sheet title="متأكد؟" onClose={() => setConfirm(null)}>
           <p className="text-xl font-semibold text-[var(--text)]">{confirm.label}</p>
           <p className="mt-1 text-base text-[var(--dim)]">هادشي ما غاديش يقدر يرجع.</p>
+          {confirm.requireReason && (
+            <Field label="علاش غادي تحيدو؟ * (يتسجل في سجل التغييرات: شكون، إمتى، وعلاش)">
+              <input aria-label="سبب الحذف" className={inputCls} value={confirmReason}
+                onChange={(e) => setConfirmReason(e.target.value)}
+                placeholder="مثال: تسجل بالغلط / تأجل بقرار المحكمة" />
+            </Field>
+          )}
           <FormError msg={confirmErr} />
           <div className="mt-5 flex gap-3">
             <button
@@ -9025,7 +9433,11 @@ export function App() {
               className="flex min-h-14 flex-1 items-center justify-center rounded-2xl bg-[var(--danger)] px-5 text-lg font-bold text-white"
               onClick={async () => {
                 try {
-                  await confirm.fn();
+                  if (confirm.requireReason && !confirmReason.trim()) {
+                    setConfirmErr("خاص سبب الحذف يتسجل في سجل التغييرات");
+                    return;
+                  }
+                  await confirm.fn(confirmReason.trim());
                   invalidate();
                   setConfirm(null);
                 } catch (e) {

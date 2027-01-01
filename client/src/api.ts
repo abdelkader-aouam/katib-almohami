@@ -54,6 +54,7 @@ export interface CaseRow {
   caseYear: string;
   updates: CaseUpdate[];
   shareToken: string;
+  shareExpiresAt?: number | null;
   court: string;
   opponent: string;
   opponentLawyer: string;
@@ -66,6 +67,10 @@ export interface CaseRow {
   archived: boolean;
   archivedAt: number | null;
   assignedToId: number | null;
+  deadlineDate: string;
+  deadlineTime: string;
+  deadlineHandledAt: number | null;
+  deadlineHandledById: number | null;
   notes: string;
 }
 
@@ -78,6 +83,8 @@ export interface Session {
   result: string;
   done: boolean;
   postponeReason: string;
+  handledAt: number | null;
+  handledById: number | null;
 }
 
 export interface Doc {
@@ -102,6 +109,8 @@ export interface Task {
   doneById: number | null;
   doneAt: number | null;
   doneNote: string;
+  handledAt: number | null;
+  handledById: number | null;
 }
 
 export type TeamRole = "owner" | "clerk" | "assistant" | "trainee";
@@ -163,7 +172,8 @@ export interface FeeEntry {
   payments: FeePayment[];
 }
 
-export interface Deadline { id:number; caseId:number; kind:string; date:string; note:string; confirmed:boolean; done:boolean; doneAt:number|null; doneById:number|null; createdById:number|null; createdAt:number; }
+export interface Deadline { id:number; caseId:number; kind:string; date:string; time:string; note:string; confirmed:boolean; done:boolean; doneAt:number|null; doneById:number|null; handledAt:number|null; handledById:number|null; createdById:number|null; createdAt:number; }
+export interface AppNotification { id:number; recipientId:number; kind:string; sourceId:number|null; caseId:number|null; stage:string; title:string; body:string; dueAt:number|null; dedupKey:string; readAt:number|null; createdAt:number; pushSentAt:number|null; }
 export interface Procedure { id:number; caseId:number; kind:string; date:string; status:string; note:string; createdById:number|null; createdAt:number; }
 export interface Original { id:number; caseId:number|null; clientId:number; title:string; direction:"received"|"returned"; date:string; signature:string; note:string; createdById:number|null; createdAt:number; }
 export interface AuditRow { id:number; actorId:number|null; actorName:string; role:string; action:string; entity:string; entityId:number|null; detail:string; before:unknown; after:unknown; at:number; }
@@ -173,6 +183,8 @@ export interface FeesData { enabled:boolean; entries:FeeEntry[]; expenses:FeeExp
 
 export interface Data {
   locked: boolean;
+  subscriptionExpired?: boolean;
+  subscriptionMessage?: string;
   sessionToken: string;
   needsSetup: boolean;
   isPlatformOwner: boolean;
@@ -194,6 +206,8 @@ export interface Data {
   deadlines: Deadline[];
   procedures: Procedure[];
   originals: Original[];
+  notifications: AppNotification[];
+  pushConfigured: boolean;
   audit: AuditRow[];
   backups: { date:string; at:number; source?:string }[];
 }
@@ -248,6 +262,9 @@ interface ActionResponses {
   officeLeave: { ok: true };
   checkConflict: { matches: { clientId:number; name:string; reasons:string[]; cases:number }[] };
   saveDeadline: { id:number }; toggleDeadline: { ok:true }; deleteDeadline: { ok:true };
+  handleOverdue: { ok:true }; markNotificationsRead: { ok:true };
+  pushConfig: { configured:boolean; publicKey:string };
+  pushSubscribe: { ok:true; configured:boolean }; pushUnsubscribe: { ok:true };
   saveProcedure: { id:number }; deleteProcedure: { ok:true };
   saveOriginal: { id:number }; deleteOriginal: { ok:true };
   feesAddExpense: { ok:true } & FeesData; feesDeleteExpense: { ok:true } & FeesData;
