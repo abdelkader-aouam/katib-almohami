@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } f
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, fileToBase64 } from "./sdk-client";
 import { PdfViewer } from "./pdf-viewer";
-import { api, type ApiResponse, type FeeEntry, type Deadline, type Procedure, type Original, type FeesData } from "./api";
+import { api, DEMO_TOKEN, DEMO_FEES_PIN, DEMO_PORTAL_PHONE, DEMO_PORTAL_PASSWORD, demoActive, enterDemo, exitDemo, resetDemo, demoPublicCase, type ApiResponse, type FeeEntry, type Deadline, type Procedure, type Original, type FeesData, type PortalOffice, type PortalRequest } from "./api";
 import {
   TEMPLATES,
   TEMPLATE_CATEGORIES,
@@ -18,6 +18,7 @@ import {
 } from "./templates";
 import { COURT_GROUPS, courtKind, courtMatches, type CourtKind } from "./courts";
 import { parseMahakimText } from "./mahakim-parse";
+import { DemoAiAssistant } from "./ai-demo";
 
 /* كان actionFields macro ديال الـSpace كيعطي attributes للحقول؛ في السيت
    الحي proxy كيرجع {} لأي حقل (spread خاوي، بلا أي أثر على الواجهة). */
@@ -279,6 +280,7 @@ function sessionLine(data: Data, s: Session): { title: string; body: string } {
 /** كيصيفط الجلسات الجاية (90 نهار) لابليكاسيو الهاتف باش تجدول
     التنبيهات محلياً: نهار قبل الجلسة وصباحها. في المتصفح ما كيوقع والو. */
 function syncReminders(data: Data | null, settings?: ReminderSettings) {
+  if (demoActive()) return; // جلسات المثال ما تتجدولش في التيليفون
   const b = rawDalilBridge();
   if (!b || typeof b.scheduleReminders !== "function") return;
   const st = settings ?? loadReminderSettings();
@@ -416,7 +418,20 @@ function monthSessionsText(data: Data, y: number, m: number): string {
    قبل ما تتولد ولا تتحل أي ورقة طبع: معاينة + خاص تعلم
    «راجعت المعلومات» عاد يتفعل زر «راجعت، خرّج PDF».
    والتنبيه كيتحقن في أسفل كل ورقة (صغير، ثابت في الطبع). */
+let currentOfficeIdentity: { name: string; logo: string } = { name: "", logo: "" };
 function withPrintFooter(html: string): string {
+  const idn = currentOfficeIdentity;
+  if ((idn.name || idn.logo) && !html.includes("dalil-office-identity")) {
+    const logo = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(idn.logo)
+      ? `<img src="${idn.logo}" alt="" style="max-height:18mm;max-width:45mm;object-fit:contain">` : "";
+    const head = `<div class="dalil-office-identity" style="text-align:center;margin-bottom:6mm">${logo}`
+      + (idn.name ? `<div style="font-size:16px;font-weight:bold;color:#1b3a5c">${escHtml(idn.name)}</div>` : "") + `</div>`;
+    html = html.includes("<body>") ? html.replace("<body>", `<body>${head}`) : head + html;
+    // ورقة A4: الهوية داخل .sheet ماشي فوق شريط الأدوات
+    if (html.includes('class="sheet">')) {
+      html = html.replace(head, "").replace('class="sheet">', `class="sheet">${head}`);
+    }
+  }
   if (html.includes(PRINT_FOOTER)) return html;
   const footer = `<footer class="dalil-print-footer">${PRINT_FOOTER}</footer>`
     + `<style>.dalil-print-footer{margin-top:10mm;padding-top:3mm;border-top:1px solid #999;`
@@ -658,6 +673,22 @@ const primaryBtn =
 const ghostBtn =
   "flex min-h-12 items-center justify-center gap-2 rounded-full border-2 border-[var(--gold-line)] bg-[var(--surface)] px-4 text-base font-bold text-[var(--text)]";
 
+/** دخول الديمو: التطبيق كامل بمعلومات مثال وهمية، كل زر خدام،
+    والحفظ كيبقى محلي في هاد الجهاز بلا حساب حقيقي. */
+function DemoEntryButton({ onDemo }: { onDemo: () => void }) {
+  return (
+    <div className="mt-5 rounded-3xl border-2 border-[var(--brass)] bg-[var(--brass-bg)] p-4">
+      <button type="button" className={primaryBtn} onClick={onDemo}>
+        <Icon d={I.search} /> شوف الديمو بمعلومات مثال
+      </button>
+      <p className="mt-2 text-center text-base font-semibold leading-relaxed text-[var(--text)]">
+        دخل وشوف التطبيق كامل من الداخل: ملفات وموكّلين وجلسات وأتعاب مثال وهمية.
+        برك على أي زر، زيد وعدل وحيد — كلشي كيبقى غير في هاد الجهاز وما كيمس حتى حساب حقيقي.
+      </p>
+    </div>
+  );
+}
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
@@ -719,7 +750,7 @@ function CourtPicker({
     onChange(court);
     setLastCourt(court);
     try {
-      localStorage.setItem(LAST_COURT_KEY, court);
+      if (!demoActive()) localStorage.setItem(LAST_COURT_KEY, court);
     } catch {
       /* private mode: the pick still counts */
     }
@@ -1088,6 +1119,18 @@ function splitName(client?: Client): { first: string; last: string } {
 }
 
 function ClientForm({ client, token, onClose }: { client?: Client; token: string; onClose: () => void }) {
+  // البيسي: Ctrl/Cmd+K كيحط المؤشر في خانة البحث ديال الشاشة الحالية
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        const el = document.querySelector<HTMLInputElement>(
+          'main input[placeholder*="قلب"], main input[type="search"]');
+        if (el) { e.preventDefault(); el.focus(); el.select(); }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const invalidate = useInvalidate();
   const initial = splitName(client);
   const [firstName, setFirstName] = useState(initial.first);
@@ -1957,6 +2000,167 @@ function ViewModeNotice({ vp }: { vp: VP }) {
   );
 }
 
+/* ---------- لوحة البيسي (كوبي كولي على صورة المالك، معطيات حقيقية فقط) ---------- */
+function DesktopDashboard({ vp }: { vp: VP }) {
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<"all" | "open" | "waiting" | "upcoming" | "closed">("all");
+  const { clientById, caseById } = maps(vp.data);
+  const all = vp.data.cases;
+  const active = activeCases(vp.data);
+  const upcoming = activeSessions(vp.data).filter((s) => s.date >= vp.today && !s.done)
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || ""));
+  const waiting = active.filter((c) => c.status !== "open" || !nextSession(vp.data, c.id, vp.today));
+  const stats = [
+    { icon: I.folder, fr: "Total Dossiers", ar: "مجموع الملفات", n: all.length, sub: `${active.length} نشيط`, tab: "cases" as Tab },
+    { icon: I.clock ?? I.calendar, fr: "Dossiers en cours", ar: "قيد المعالجة", n: active.filter((c) => c.status === "open").length, sub: `${vp.data.clients.length} موكّل`, tab: "cases" as Tab },
+    { icon: I.gavel, fr: "Prochaines audiences", ar: "الجلسات القادمة", n: upcoming.length, sub: upcoming[0] ? `الجاية ${upcoming[0].date}` : "ما كاينة حتى جلسة", tab: "planning" as Tab },
+    { icon: I.alert, fr: "En attente", ar: "في انتظار", n: waiting.length, sub: "خاصها متابعة", tab: "deadlines" as Tab },
+  ];
+  const rows = all
+    .filter((c) => filter === "all" ? true
+      : filter === "open" ? (!c.archived && c.status === "open")
+      : filter === "waiting" ? waiting.includes(c)
+      : filter === "upcoming" ? !!nextSession(vp.data, c.id, vp.today)
+      : (c.archived || c.status === "closed"))
+    .filter((c) => `${clientById.get(c.clientId)?.name ?? ""} ${c.subject} ${c.caseNumber} ${c.court}`.includes(q.trim()))
+    .sort((a, b) => (nextSession(vp.data, a.id, vp.today)?.date ?? "9999").localeCompare(nextSession(vp.data, b.id, vp.today)?.date ?? "9999"))
+    .slice(0, 10);
+  const members = vp.data.office?.members ?? [];
+  const alerts = [
+    ...upcoming.slice(0, 3).map((s) => ({ t: "جلسة جاية", b: `${caseById.get(s.caseId)?.subject ?? ""} — ${s.date} ${s.time || ""}`, tab: "planning" as Tab })),
+    ...(vp.data.deadlines || []).filter((d) => !d.done).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3)
+      .map((d) => ({ t: "أجل", b: `${caseById.get(d.caseId)?.subject ?? ""} — ${d.date}`, tab: "deadlines" as Tab })),
+    ...vp.data.documents.filter((d) => d.status === "missing").slice(0, 2)
+      .map((d) => ({ t: "وثيقة ناقصة", b: d.name, tab: "docs" as Tab })),
+  ].slice(0, 5);
+  const byType = new Map<string, number>();
+  for (const c of all) byType.set(c.caseType || "أخرى", (byType.get(c.caseType || "أخرى") ?? 0) + 1);
+  const typeRows = [...byType.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const months: { label: string; n: number }[] = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(); d.setMonth(d.getMonth() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    months.push({ label: d.toLocaleDateString("fr-MA", { month: "short" }),
+      n: vp.data.sessions.filter((s) => s.date.startsWith(key)).length });
+  }
+  const maxMonth = Math.max(1, ...months.map((m) => m.n));
+  return (
+    <div className="baron-desktop" dir="rtl">
+      <div className="baron-desk-top">
+        <div className="baron-desk-search">
+          <Icon d={I.search} size={20} />
+          <input aria-label="قلب على ملف ولا موكّل" placeholder="قلب على ملف، موكّل، رقم… (Ctrl+K)"
+            value={q} onChange={(e) => setQ(e.target.value)} />
+          <kbd>Ctrl K</kbd>
+        </div>
+        <span className="baron-desk-lang">FR | ع</span>
+        <span className="baron-desk-date">{fmtDay.format(parseKey(vp.today))}</span>
+        {vp.arrange && <button type="button" className="baron-desk-new" onClick={() => vp.setSheet({ kind: "case" })}>+ ملف جديد</button>}
+      </div>
+      <p className="baron-desk-crumb">الرئيسية / الملفات</p>
+      <h1 className="baron-desk-title">Gestion des Dossiers <span>تدبير ملفات القضايا</span></h1>
+      <p className="baron-desk-sub">تتبع وتنظيم جميع الملفات في طور المعالجة</p>
+      <div className="baron-desk-grid">
+        <div className="baron-desk-main">
+          <div className="baron-desk-stats">
+            {stats.map((s) => (
+              <button key={s.fr} type="button" className="baron-desk-stat" onClick={() => vp.goTab(s.tab)}>
+                <span className="baron-desk-stat-icon"><Icon d={s.icon} size={26} /></span>
+                <span className="baron-desk-stat-label">{s.fr}<small>{s.ar}</small></span>
+                <strong>{s.n}</strong><em>{s.sub}</em>
+              </button>
+            ))}
+          </div>
+          <div className="baron-desk-filters" role="group" aria-label="تصفية الملفات">
+            {([["all", `الكل (${all.length})`], ["open", "قيد المعالجة"], ["waiting", "في انتظار"],
+               ["upcoming", "جلسات جاية"], ["closed", "منتهية"]] as const).map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}
+                className={filter === k ? "baron-desk-chip-on" : "baron-desk-chip"}>{label}</button>
+            ))}
+          </div>
+          <div className="baron-desk-tablewrap">
+            <table className="baron-desk-table">
+              <thead><tr><th>رقم الملف</th><th>الموكّل</th><th>القضية / الموضوع</th><th>النوع</th>
+                <th>المحكمة</th><th>الجلسة الجاية</th><th>الحالة</th><th>المكلف</th></tr></thead>
+              <tbody>
+                {rows.map((c) => {
+                  const ns = nextSession(vp.data, c.id, vp.today);
+                  const assignee = members.find((m) => m.id === c.assignedToId);
+                  return (
+                    <tr key={c.id} onClick={() => vp.openCase(c.id)} tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === "Enter") vp.openCase(c.id); }}>
+                      <td className="baron-desk-num">{c.caseNumber || "—"}</td>
+                      <td>{clientById.get(c.clientId)?.name ?? "—"}</td>
+                      <td>{c.subject}</td>
+                      <td><span className="baron-desk-tag">{c.caseType || "—"}</span></td>
+                      <td>{c.court || "—"}</td>
+                      <td>{ns ? `${ns.date} ${ns.time || ""}` : "—"}</td>
+                      <td><span className={`baron-desk-status ${c.archived || c.status === "closed" ? "is-closed" : c.status === "open" ? "is-open" : "is-wait"}`}>
+                        {c.archived ? "منتهي" : c.status === "open" ? "قيد المعالجة" : c.status === "judged" ? "محكوم" : "مسدود"}</span></td>
+                      <td>{assignee?.name ?? "—"}</td>
+                    </tr>
+                  );
+                })}
+                {rows.length === 0 && <tr><td colSpan={8} className="baron-desk-empty">ما كاين حتى ملف بهاد التصفية</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="baron-desk-charts">
+            <section className="baron-desk-card">
+              <h2>التوزيع حسب النوع</h2>
+              {typeRows.map(([t, n]) => (
+                <p key={t} className="baron-desk-bar"><span>{t}</span>
+                  <i style={{ width: `${all.length ? Math.round((n / all.length) * 100) : 0}%` }} />
+                  <b>{all.length ? Math.round((n / all.length) * 100) : 0}%</b></p>
+              ))}
+              {typeRows.length === 0 && <p className="baron-desk-empty">ما كاين حتى ملف بعد</p>}
+            </section>
+            <section className="baron-desk-card">
+              <h2>الجلسات في الشهور الأخيرة</h2>
+              <div className="baron-desk-cols">
+                {months.map((m) => (
+                  <span key={m.label}><i style={{ height: `${Math.max(4, (m.n / maxMonth) * 100)}%` }} /><small>{m.label}</small><b>{m.n}</b></span>
+                ))}
+              </div>
+            </section>
+            <section className="baron-desk-card">
+              <h2>آخر نشاط</h2>
+              {(vp.data.audit || []).slice(0, 5).map((a) => (
+                <p key={a.id} className="baron-desk-activity">{a.actorName} — {a.action}
+                  <small>{new Date(a.at).toLocaleDateString("fr-MA")}</small></p>
+              ))}
+              {(vp.data.audit || []).length === 0 && <p className="baron-desk-empty">ما كاين حتى نشاط مسجل</p>}
+            </section>
+          </div>
+        </div>
+        <aside className="baron-desk-side">
+          <section className="baron-desk-card">
+            <h2>Clercs &amp; Greffe <small>الكتبة والموظفون</small></h2>
+            {members.map((m) => (
+              <p key={m.id} className="baron-desk-member">
+                <span className="baron-desk-avatar">{(m.name || "ب").trim().charAt(0)}</span>
+                <span className="baron-desk-member-name">{m.name}
+                  <small>{m.profession === "lawyer" ? "محامي" : "كاتب"} · {all.filter((c) => c.assignedToId === m.id).length} ملف</small></span>
+                <em className="baron-desk-active">نشيط</em>
+              </p>
+            ))}
+            {members.length === 0 && <p className="baron-desk-empty">ما كاين حتى عضو في الفريق</p>}
+          </section>
+          <section className="baron-desk-card">
+            <h2>Alertes &amp; Échéances <small>تنبيهات وآجال</small></h2>
+            {alerts.map((a, i) => (
+              <button key={i} type="button" className="baron-desk-alert" onClick={() => vp.goTab(a.tab)}>
+                <strong>{a.t}</strong><span>{a.b}</span>
+              </button>
+            ))}
+            {alerts.length === 0 && <p className="baron-desk-empty">ما كاين حتى تنبيه</p>}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Today ---------- */
 function TodayView({ vp }: { vp: VP }) {
   const { clientById, caseById } = maps(vp.data);
@@ -2773,9 +2977,15 @@ function CasesView({ vp }: { vp: VP }) {
 
 /* ---------- Clients ---------- */
 function waLink(phone: string): string {
+  // في الديمو الرقم مثال: كنفتحو واتساب بلا رقم والمستخدم يختار بنفسو،
+  // باش ما يوصل حتى ميساج لشخص حقيقي برقم وهمي.
+  if (demoActive()) return "https://wa.me/";
   let digits = phone.replace(/\D/g, "");
   if (digits.startsWith("0")) digits = `212${digits.slice(1)}`;
   return `https://wa.me/${digits}`;
+}
+function telLink(phone: string): string {
+  return demoActive() ? "tel:0000000000" : `tel:${phone.replace(/\s/g, "")}`;
 }
 
 function ClientsView({ vp }: { vp: VP }) {
@@ -2832,7 +3042,7 @@ function ClientsView({ vp }: { vp: VP }) {
               </button>
               {c.phone && (
                 <a
-                  href={`tel:${c.phone.replace(/\s/g, "")}`}
+                  href={telLink(c.phone)}
                   aria-label={`عيط لـ ${c.name}`}
                   className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[var(--ok-bg)] text-[var(--ok)]"
                 >
@@ -3258,7 +3468,7 @@ function CaseDetail({ vp, caseRow, onBack }: { vp: VP; caseRow: CaseRow; onBack:
         <div className="mt-4 flex flex-wrap gap-2">
           {client?.phone && (
             <>
-              <a href={`tel:${client.phone.replace(/\s/g, "")}`} className={`${ghostBtn} flex-1`}>
+              <a href={telLink(client.phone)} className={`${ghostBtn} flex-1`}>
                 <Icon d={I.phone} size={20} /> عيط للموكّل
               </a>
               <a href={waLink(client.phone)} target="_blank" rel="noreferrer" className={`${ghostBtn} flex-1`}>
@@ -3570,7 +3780,7 @@ function ClientDetail({ vp, client, onBack }: { vp: VP; client: Client; onBack: 
         <div className="mt-4 flex flex-wrap gap-2">
           {client.phone && (
             <>
-              <a href={`tel:${client.phone.replace(/\s/g, "")}`} className={`${ghostBtn} flex-1`}>
+              <a href={telLink(client.phone)} className={`${ghostBtn} flex-1`}>
                 <Icon d={I.phone} size={20} /> عيط ليه
               </a>
               <a href={waLink(client.phone)} target="_blank" rel="noreferrer" className={`${ghostBtn} flex-1`}>
@@ -5158,7 +5368,7 @@ function TemplatePickerList({
 function FirstTimeIntro({ id, children }: { id: string; children: ReactNode }) {
   const key = `dalil-intro-${id}`;
   const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) !== "seen"; } catch { return true; } });
-  const close = () => { setOpen(false); try { localStorage.setItem(key, "seen"); } catch {} };
+  const close = () => { setOpen(false); try { if (!demoActive()) localStorage.setItem(key, "seen"); } catch {} };
   if (!open) return (
     <button type="button" onClick={() => setOpen(true)} className="mt-2 text-base font-bold text-[var(--brass)]">شنو هاد الصفحة؟</button>
   );
@@ -6418,9 +6628,11 @@ function TermsPage({ onClose }: { onClose: () => void }) {
 function SetupScreen({
   data,
   onToken,
+  onDemo,
 }: {
   data: Data;
   onToken: (token: string) => void;
+  onDemo: () => void;
 }) {
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
@@ -6493,6 +6705,7 @@ function SetupScreen({
         <Icon d={I.file} size={20} /> شروط الاستعمال وحماية البيانات
       </button>
       {showTerms && <TermsPage onClose={() => setShowTerms(false)} />}
+      <DemoEntryButton onDemo={onDemo} />
     </AuthShell>
   );
 }
@@ -6502,10 +6715,12 @@ function LoginScreen({
   data,
   onToken,
   onAdmin,
+  onDemo,
 }: {
   data: Data;
   onToken: (token: string) => void;
   onAdmin: () => void;
+  onDemo: () => void;
 }) {
   const [tab, setTab] = useState<"login" | "register">(data.needsSetup ? "register" : "login");
   const [name, setName] = useState("");
@@ -6667,6 +6882,10 @@ function LoginScreen({
         <Icon d={I.file} size={20} /> شروط الاستعمال وحماية البيانات
       </button>
       {showTerms && <TermsPage onClose={() => setShowTerms(false)} />}
+      <a href="/client" className="mt-2 flex min-h-12 items-center justify-center gap-2 text-base font-bold text-[var(--brass)] underline">
+        أنا موكّل، بغيت نتبع ملفي عند المحامي
+      </a>
+      <DemoEntryButton onDemo={onDemo} />
       {data.isPlatformOwner && !data.needsSetup && (
         <button
           type="button"
@@ -6727,6 +6946,7 @@ function AdminPanel({
   const [entryCode, setEntryCode] = useState("");
   const [entryExpiresAt, setEntryExpiresAt] = useState(0);
   const [entryLeft, setEntryLeft] = useState(0);
+  const [identityCode, setIdentityCode] = useState<{ accountId: number; code: string; officeName: string } | null>(null);
   useEffect(() => {
     if (!entryExpiresAt) return;
     const tick = () => setEntryLeft(Math.max(0, Math.ceil((entryExpiresAt - Date.now()) / 1000)));
@@ -6775,7 +6995,7 @@ function AdminPanel({
     .sort((x, y) => x.deadline.ts - y.deadline.ts);
 
   return (
-    <div dir="rtl" lang="ar" className="min-h-dvh-safe bg-[var(--bg)]">
+    <div dir="rtl" lang="ar" className="baron-shell min-h-dvh-safe bg-[var(--bg)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto max-w-2xl px-4 pb-safe pt-safe">
         <div className="flex items-center justify-between gap-3 py-3">
@@ -6854,6 +7074,28 @@ function AdminPanel({
             </>
           )}
         </section>
+        {identityCode && (
+          <section className="mt-5 rounded-3xl border border-[var(--brass)] bg-[var(--surface)] p-5">
+            <h2 className="text-xl font-bold text-[var(--text)]">كود هوية مكتب {identityCode.officeName}</h2>
+            <p className="mt-1 text-base text-[var(--dim)]">
+              صيفط هاد الكود للمحامي من بعد ما يخلص 1000 درهم. مربوط بمكتبو بوحدو،
+              كيستعمل مرة وحدة، وكيسالي في 30 يوم. إلا صايبتي كود آخر لنفس المكتب، القديم كيتلغى.
+            </p>
+            <p className="mt-3 rounded-2xl bg-[var(--brass-bg)] px-4 py-4 text-center text-2xl font-extrabold tracking-wider text-[var(--text)]" dir="ltr">
+              {identityCode.code}
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" className={`${ghostBtn} flex-1`}
+                onClick={() => { navigator.clipboard?.writeText(identityCode.code).catch(() => {}); setDone("تنسخ كود الهوية."); }}>
+                نسخ الكود
+              </button>
+              <a className={`${ghostBtn} flex-1`} target="_blank" rel="noreferrer"
+                href={`https://wa.me/?text=${encodeURIComponent(`السلام أستاذ، هادا كود تفعيل هوية مكتبك في التطبيق: ${identityCode.code}\nدخل لـ«حسابي»، خانة «هوية المكتب»، وكتب الكود باش تدخل سميت مكتبك واللوغو ديالك. الكود لاستعمال واحد.`)}`}>
+                صيفط في واتساب
+              </a>
+            </div>
+          </section>
+        )}
         {expiringSoon.length > 0 && (
           <div className="mt-4 rounded-2xl bg-[var(--danger-bg)] px-4 py-3">
             <p className="text-lg font-bold text-[var(--danger)]">
@@ -7099,12 +7341,21 @@ function AdminPanel({
                       <Icon d={I.checkSquare} size={20} /> ديره الرئيسي
                     </button>
                   )}
-                  {data.account?.id !== a.id && (
+                  {data.account?.id !== a.id && (<>
+                    {a.profession === "lawyer" && (
+                      <button type="button" className="flex min-h-12 items-center gap-1 rounded-xl bg-[var(--brass-bg)] px-4 text-base font-bold text-[var(--brass)]"
+                        onClick={() => { setErr(""); setDone("");
+                          api.adminGenerateIdentityCode({ token, accountId: a.id })
+                            .then((r) => setIdentityCode({ accountId: a.id, code: r.code, officeName: r.officeName }))
+                            .catch((e) => setErr(e.message)); }}>
+                        صايب كود هوية المكتب (1000 درهم)
+                      </button>
+                    )}
                     <button type="button" className="flex min-h-12 items-center gap-1 rounded-xl bg-[var(--danger-bg)] px-4 text-base font-bold text-[var(--danger)]"
                       onClick={() => setDeleteId(deleteId === a.id ? null : a.id)}>
                       <Icon d={I.trash} size={20} /> حيد الحساب
                     </button>
-                  )}
+                  </>)}
                 </div>
 
                 {resetId === a.id && (
@@ -7645,6 +7896,7 @@ function RemindersCard({ data }: { data: Data }) {
   });
   const update = (next: ReminderSettings) => {
     setSt(next);
+    if (demoActive()) return; // إعدادات الديمو ما تمسش إعداداتك الحقيقية
     saveReminderSettings(next);
     syncReminders(data, next);
   };
@@ -7920,6 +8172,12 @@ function NotificationsCard({ vp }: { vp: VP }) {
   const enablePush = async () => {
     setBusy(true); setMsg("");
     try {
+      if (demoActive()) {
+        await api.pushSubscribe({ token: vp.token, endpoint: "demo-local", keys: {}, userAgent: "demo" });
+        invalidate();
+        setMsg("تفعلات الإشعارات في الديمو، وزدنا ليك تنبيه مثال في مركز التنبيهات باش تشوف كيفاش كيبان. في حسابك الحقيقي التنبيه كيوصلك قبل سيمانة، قبل 48 ساعة، وقبل 24 ساعة.");
+        return;
+      }
       if (inApp) {
         try { rawDalilBridge()?.requestNotificationPermission?.(); } catch { /* */ }
         setMsg("في الـAPK التنبيهات محلية من التيليفون (قبل سيمانة، نهار قبل، وصباح الأجل) وخدامه والتطبيق مسدود. الدفع من السيرفر للـAPK خاصو Firebase (FCM) يتصايب من بعد.");
@@ -8250,6 +8508,402 @@ function CaseExtras({ vp, caseRow, client }: { vp: VP; caseRow: CaseRow; client?
   );
 }
 
+
+/** هوية المكتب: إضافة مدفوعة 1000 درهم، كتتفعل بكود من مول التطبيق. */
+function OfficeIdentityCard({ data, token }: { data: Data; token: string }) {
+  const invalidate = useInvalidate();
+  const idn = data.officeIdentity ?? { name: "", logo: "", unlocked: false };
+  const [name, setName] = useState(idn.name);
+  const [logo, setLogo] = useState<string | undefined>(undefined);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const run = async (fn: () => Promise<void>) => {
+    setErr(""); setDone("");
+    try { await fn(); } catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
+  };
+  const previewLogo = logo === undefined ? idn.logo : logo;
+  return (
+    <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+      <h2 className="text-xl font-bold text-[var(--text)]">هوية المكتب {idn.unlocked ? "— مفعلة" : "— إضافة مدفوعة"}</h2>
+      <p className="mt-1 text-base text-[var(--dim)]">
+        سميت مكتبك واللوغو ديالك كيبانو في التطبيق، في الوثائق المطبوعة،
+        وفي صفحة الموكّل. الثمن 1000 درهم مرة وحدة، والتفعيل بكود كيعطيه
+        ليك مول التطبيق من بعد الخلاص.
+      </p>
+      <div className="mt-3 flex items-center gap-3 rounded-2xl bg-[var(--surface-alt)] px-4 py-3">
+        <img src={previewLogo || "/logo-baron-law.png"} alt="" className="h-14 w-14 shrink-0 object-contain" />
+        <div className="min-w-0">
+          <p className="truncate text-lg font-extrabold text-[var(--text)]">
+            {idn.unlocked ? (name.trim() || "مكتبك") : "مكتب مثال — للتجربة"}
+          </p>
+          <p className="text-sm font-semibold text-[var(--dim)]">
+            {idn.unlocked ? "هكا غادي تبان الهوية ديالك" : "معاينة مثال: هكا غادي تبان سميت مكتبك ولوغوك"}
+          </p>
+        </div>
+      </div>
+      <FormError msg={err} />
+      {done && <p role="status" className="mt-2 rounded-xl bg-[var(--ok-bg)] px-4 py-3 font-semibold text-[var(--ok)]">{done}</p>}
+      {!idn.unlocked ? (
+        <div className="mt-3 flex flex-col gap-3">
+          <Field label="كود تفعيل الهوية">
+            <input aria-label="كود تفعيل هوية المكتب" dir="ltr" className={`${authInputCls} text-center tracking-widest`}
+              value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ID-XXXXXX-XXXXXX" />
+          </Field>
+          <button type="button" className={primaryBtn} disabled={code.trim().length < 4}
+            onClick={() => run(async () => {
+              await api.redeemIdentityCode({ token, code: code.trim() });
+              setCode(""); setDone("تفعلات هوية المكتب، دابا دخل سميت مكتبك واللوغو."); invalidate();
+            })}>فعل هوية المكتب</button>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-col gap-3">
+          <Field label="سميت المكتب">
+            <input aria-label="سميت المكتب" className={inputCls} maxLength={80}
+              value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: مكتب الأستاذ محمد العلوي للمحاماة" />
+          </Field>
+          <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] px-5 font-bold text-[var(--text)]">
+            اختار اللوغو (PNG ولا JPEG ولا WebP)
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" aria-label="لوغو المكتب"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                run(async () => {
+                  const prepared = await prepareUpload(f);
+                  setLogo(`data:${prepared.mimeType};base64,${prepared.dataBase64}`);
+                  setDone("اللوغو واجد، ضغط «حفظ الهوية» باش يتسجل.");
+                });
+              }} />
+          </label>
+          {previewLogo && (
+            <button type="button" className={ghostBtn} onClick={() => setLogo("")}>حيد اللوغو ورجع للوغو BARON</button>
+          )}
+          <button type="button" className={primaryBtn}
+            onClick={() => run(async () => {
+              await api.setOfficeIdentity({ token, name: name.trim(), ...(logo !== undefined ? { logo } : {}) });
+              setLogo(undefined); setDone("تسجلات هوية المكتب."); invalidate();
+            })}>حفظ الهوية</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+
+/** بوابة الموكّل: QR خاص بالمكتب، الموكّل كيتسجل بالسمية كيف في
+ *  لاكارط ناسيونال + الرقم، والمحامي كيوافق بنفسو عاد يبان الملف. */
+function QrImage({ text }: { text: string }) {
+  const [svg, setSvg] = useState("");
+  useEffect(() => {
+    try {
+      const make = (window as unknown as { qrcode?: (t: number, e: string) => {
+        addData: (s: string) => void; make: () => void;
+        createSvgTag: (o: { cellSize: number; margin: number; scalable: boolean }) => string;
+      } }).qrcode;
+      if (!make) return;
+      const qr = make(0, "M");
+      qr.addData(text);
+      qr.make();
+      setSvg(qr.createSvgTag({ cellSize: 6, margin: 12, scalable: true }));
+    } catch { setSvg(""); }
+  }, [text]);
+  if (!svg) return <p className="text-center text-base text-[var(--dim)]" dir="ltr">{text}</p>;
+  return (
+    <div aria-label="QR بوابة الموكّل" className="mx-auto w-56 max-w-full rounded-2xl bg-white p-2 [&>svg]:h-auto [&>svg]:w-full"
+      dangerouslySetInnerHTML={{ __html: svg }} />
+  );
+}
+
+function ClientPortalCard({ data, token }: { data: Data; token: string }) {
+  const invalidate = useInvalidate();
+  const [code, setCode] = useState("");
+  const [requests, setRequests] = useState<PortalRequest[]>([]);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const load = async () => {
+    const r = await api.portalRequests({ token });
+    setRequests(r.requests);
+  };
+  useEffect(() => { load().catch(() => {}); /* eslint-disable-next-line */ }, []);
+  const run = async (fn: () => Promise<void>) => {
+    setErr(""); setDone("");
+    try { await fn(); } catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
+  };
+  const link = code ? `${window.location.origin}/client?office=${encodeURIComponent(code)}` : "";
+  const pending = requests.filter((r) => r.status === "pending");
+  const approved = requests.filter((r) => r.status === "approved");
+  return (
+    <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+      <h2 className="text-xl font-bold text-[var(--text)]">
+        بوابة الموكّل {data.clientPortal?.pendingCount ? `— ${data.clientPortal.pendingCount} طلب كيتسنى الموافقة` : ""}
+      </h2>
+      <p className="mt-1 text-base text-[var(--dim)]">
+        وري الموكّل هاد QR: غادي يأنسطالي التطبيق ويدير حساب بسميتو كيف ما هي
+        في لاكارط ناسيونال وبرقم التيليفون ديالو. ما غادي يشوف حتى حاجة حتى
+        توافق انت بنفسك، ومن بعد كيشوف غير ملفو: الجلسة الجاية، الحالة،
+        والوثائق المطلوبة. الأتعاب والملاحظات الداخلية ما كيبانوش ليه أبداً.
+      </p>
+      <div className="mt-3 flex items-center gap-3 rounded-2xl bg-[var(--surface-alt)] px-4 py-3">
+        <img src={data.officeIdentity?.logo || "/logo-baron-law.png"} alt="" className="h-14 w-14 shrink-0 object-contain" />
+        <div className="min-w-0">
+          <p className="truncate text-lg font-extrabold text-[var(--text)]">موكّل مثال — للتجربة</p>
+          <p className="text-sm font-semibold text-[var(--dim)]">معاينة مثال: هكا غادي يبان ملفو عند الموكّل من بعد موافقتك</p>
+        </div>
+      </div>
+      <FormError msg={err} />
+      {done && <p role="status" className="mt-2 rounded-xl bg-[var(--ok-bg)] px-4 py-3 font-semibold text-[var(--ok)]">{done}</p>}
+      <button type="button" className={`${primaryBtn} mt-3`} onClick={() => run(async () => {
+        const r = await api.portalGenerateCode({ token });
+        setCode(r.code);
+        setDone(data.clientPortal?.enabled
+          ? "تصايب QR جديد، القديم ما بقاش خدام. الموكّلين اللي وافقتي عليهم قبل ما كيتبدل عليهم والو."
+          : "تصايب QR ديال مكتبك، وريه للموكّل يصورو.");
+        invalidate();
+      })}>
+        {data.clientPortal?.enabled ? "بدل QR ديال بوابة الموكّل" : "صايب QR ديال بوابة الموكّل"}
+      </button>
+      {link && (
+        <div className="mt-4 flex flex-col gap-3">
+          <QrImage text={link} />
+          <p className="break-all text-center text-sm font-semibold text-[var(--dim)]" dir="ltr">{link}</p>
+          <div className="flex gap-2">
+            <button type="button" className={`${ghostBtn} flex-1`} onClick={() => {
+              navigator.clipboard?.writeText(link).catch(() => {});
+              setDone("تنسخ رابط بوابة الموكّل.");
+            }}>نسخ الرابط</button>
+            <a className={`${ghostBtn} flex-1`} target="_blank" rel="noreferrer"
+              href={`https://wa.me/?text=${encodeURIComponent(`السلام، باش تبع ملفك عند المكتب، دخل من هاد الرابط ودير حساب بسميتك كيف ما هي في لاكارط ناسيونال وبرقم التيليفون ديالك: ${link}`)}`}>
+              صيفط في واتساب
+            </a>
+          </div>
+        </div>
+      )}
+      {pending.length > 0 && (
+        <div className="mt-5">
+          <h3 className="text-lg font-bold text-[var(--text)]">طلبات كيتسناو موافقتك</h3>
+          <p className="mt-1 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-base font-semibold text-[var(--text)]">
+            قبل ما توافق، تأكد بنفسك بلي هاد الشخص هو الموكّل ديالك (شفتيه ولا عيطتي ليه في الرقم المعروف عندك).
+          </p>
+          <div className="mt-3 flex flex-col gap-3">
+            {pending.map((r) => (
+              <div key={r.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-4">
+                <p className="text-lg font-extrabold text-[var(--text)]">{r.portalName}</p>
+                <p className="text-base text-[var(--dim)]" dir="ltr">{r.portalPhone}</p>
+                <p className="mt-1 text-base text-[var(--text)]">
+                  تطابق مع موكّل عندك: <b>{r.clientName}</b>
+                  {r.cases.length ? ` — ${r.cases.map((c) => c.subject || c.caseNumber).join("، ")}` : " — بلا ملف دابا"}
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" className={`${primaryBtn} flex-1`} onClick={() => run(async () => {
+                    await api.portalDecide({ token, linkId: r.id, decision: "approve" });
+                    setDone(`وافقتي على ${r.portalName}، دابا يقدر يشوف ملفو.`); await load(); invalidate();
+                  })}>وافق، هادا موكّلي</button>
+                  <button type="button" className="min-h-12 flex-1 rounded-full bg-[var(--danger-bg)] px-5 font-bold text-[var(--danger)]"
+                    onClick={() => run(async () => {
+                      await api.portalDecide({ token, linkId: r.id, decision: "reject" });
+                      setDone("ترفض الطلب."); await load(); invalidate();
+                    })}>رفض</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {approved.length > 0 && (
+        <div className="mt-5">
+          <h3 className="text-lg font-bold text-[var(--text)]">موكّلين مفعلين</h3>
+          <div className="mt-3 flex flex-col gap-3">
+            {approved.map((r) => (
+              <div key={r.id} className="flex items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)] p-4">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-lg font-extrabold text-[var(--text)]">{r.portalName}</p>
+                  <p className="text-base text-[var(--dim)]" dir="ltr">{r.portalPhone}</p>
+                </div>
+                <button type="button" className="min-h-12 shrink-0 rounded-full bg-[var(--danger-bg)] px-5 font-bold text-[var(--danger)]"
+                  onClick={() => run(async () => {
+                    await api.portalDecide({ token, linkId: r.id, decision: "revoke" });
+                    setDone(`تسد الدخول على ${r.portalName} في الحين.`); await load(); invalidate();
+                  })}>سد الدخول</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** صفحة الموكّل (/client): تسجيل/دخول + ملفو من بعد موافقة المحامي. */
+function ClientPortalView() {
+  const officeCode = new URLSearchParams(window.location.search).get("office") ?? "";
+  const [tab, setTab] = useState<"register" | "login">(officeCode ? "register" : "login");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState(officeCode);
+  const [portalToken, setPortalToken] = useState("");
+  const [me, setMe] = useState<{ name: string; status: string; offices: PortalOffice[] } | null>(null);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const loadMe = async (t: string) => {
+    const r = await api.portalMe({ portalToken: t });
+    setMe(r);
+  };
+  useEffect(() => { loadMe("").catch(() => {}); /* eslint-disable-next-line */ }, []);
+  const run = async (fn: () => Promise<void>) => {
+    setErr(""); setDone("");
+    try { await fn(); } catch (e) { setErr(e instanceof Error ? e.message : "وقع مشكل"); }
+  };
+  const fmtDate = (ms: number) =>
+    new Intl.DateTimeFormat("ar-MA-u-nu-latn", { day: "numeric", month: "long", year: "numeric" }).format(new Date(ms));
+  if (me) {
+    return (
+      <div className="mx-auto min-h-screen w-full max-w-xl px-4 py-8" dir="rtl" lang="ar">
+        <p className="text-center text-lg font-bold text-[var(--brass)]">بوابة الموكّل</p>
+        <h1 className="mt-2 text-center text-3xl font-extrabold text-[var(--text)]">السلام {me.name}</h1>
+        {me.status !== "approved" || !me.offices.length ? (
+          <div className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
+            <h2 className="text-2xl font-bold text-[var(--text)]">طلبك وصل للمحامي</h2>
+            <p className="mt-2 text-lg leading-relaxed text-[var(--dim)]">
+              ملي يوافق المحامي بنفسو، غادي يبان ليك هنا ملفك: الجلسة الجاية،
+              فين وصلات القضية، والوثائق اللي خاصك تجيب. إلا طولات، عيط للمكتب.
+            </p>
+          </div>
+        ) : me.offices.map((o, i) => (
+          <div key={i} className="mt-6 flex flex-col gap-4">
+            <div className="text-center">
+              {o.officeLogo
+                ? <img src={o.officeLogo} alt="" className="mx-auto max-h-24 max-w-56 object-contain" />
+                : <p className="text-lg font-bold text-[var(--brass)]">{o.officeName}</p>}
+              <p className="mt-1 text-base font-semibold text-[var(--dim)]">ملفك عند {o.officeName}</p>
+            </div>
+            {o.cases.length === 0 && (
+              <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-5 text-center text-lg text-[var(--dim)]">
+                مازال ما تسجل حتى ملف بسميتك عند هاد المكتب.
+              </p>
+            )}
+            {o.cases.map((c, j) => (
+              <div key={j} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
+                <h2 className="text-2xl font-bold text-[var(--text)]">{c.subject}</h2>
+                <dl className="mt-4 grid grid-cols-2 gap-3 text-base">
+                  {c.court && <div><dt className="font-semibold text-[var(--dim)]">المحكمة</dt><dd className="text-lg font-semibold text-[var(--text)]">{c.court}</dd></div>}
+                  {c.caseNumber && <div><dt className="font-semibold text-[var(--dim)]">رقم الملف</dt><dd className="text-lg font-semibold text-[var(--text)]" dir="ltr">{c.caseNumber}</dd></div>}
+                  <div><dt className="font-semibold text-[var(--dim)]">الحالة</dt><dd className="text-lg font-semibold text-[var(--text)]">{STATUS_LABEL[c.status as CaseRow["status"]] ?? c.status} · {c.stage}</dd></div>
+                  {c.nextSessionDate && (
+                    <div>
+                      <dt className="font-semibold text-[var(--dim)]">الجلسة الجاية</dt>
+                      <dd className="text-lg font-bold text-[var(--brass)]">
+                        {fmtDay.format(parseKey(c.nextSessionDate))}
+                        {c.nextSessionTime ? ` · ${c.nextSessionTime}` : ""}
+                        {c.nextSessionCourtroom ? ` · ${c.nextSessionCourtroom}` : ""}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+                {c.latestUpdate && (
+                  <p className="mt-4 rounded-2xl bg-[var(--brass-bg)] px-4 py-3 text-lg font-bold text-[var(--text)]">
+                    آخر جديد: {c.latestUpdate.action}
+                    <span className="block text-base font-semibold text-[var(--dim)]">{fmtDate(c.latestUpdate.createdAt)}</span>
+                  </p>
+                )}
+                {c.requestedDocuments.length > 0 && (
+                  <div className="mt-4">
+                    <h3 className="text-lg font-bold text-[var(--danger)]">وثائق خاصك تجيب</h3>
+                    <ul className="mt-1 flex flex-col gap-1">
+                      {c.requestedDocuments.map((d) => (
+                        <li key={d} className="text-lg text-[var(--text)]">• {d}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+        <button type="button" className={`${ghostBtn} mt-6 w-full`} onClick={() => run(async () => {
+          await api.portalLogout({ portalToken });
+          setMe(null); setPortalToken("");
+        })}>خروج</button>
+        <p className="mt-4 text-center text-base text-[var(--dim)]">
+          هاد المعلومات من المكتب ديالك، والتأكيد الرسمي كيبقى عند المحكمة.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <AuthShell title="بوابة الموكّل" sub="تبع ملفك عند المحامي: الجلسة الجاية، فين وصلات القضية، والوثائق اللي خاصك تجيب.">
+      {demoActive() && (
+        <p className="mt-4 rounded-2xl border-2 border-[var(--brass)] bg-[var(--brass-bg)] px-4 py-3 text-base font-bold leading-relaxed text-[var(--text)]">
+          وضع الديمو: جرب برقم المثال <span dir="ltr">{DEMO_PORTAL_PHONE}</span> وكلمة السر{" "}
+          <span dir="ltr">{DEMO_PORTAL_PASSWORD}</span> باش تشوف ملف موكّل مثال، ولا سجل برقم
+          موكّل مثال آخر وغادي يبان طلبك عند المحامي في الديمو للموافقة.
+        </p>
+      )}
+      <div className="mt-6 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1" role="group" aria-label="حساب موكّل جديد ولا دخول">
+        <button type="button" aria-pressed={tab === "register"} onClick={() => { setTab("register"); setErr(""); }}
+          className={`min-h-13 rounded-xl px-3 py-3 text-lg font-bold ${tab === "register" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"}`}>
+          حساب موكّل جديد
+        </button>
+        <button type="button" aria-pressed={tab === "login"} onClick={() => { setTab("login"); setErr(""); }}
+          className={`min-h-13 rounded-xl px-3 py-3 text-lg font-bold ${tab === "login" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"}`}>
+          عندي حساب
+        </button>
+      </div>
+      <FormError msg={err} />
+      {done && <p role="status" className="mt-4 rounded-2xl bg-[var(--ok-bg)] px-4 py-3 text-base font-semibold text-[var(--ok)]">{done}</p>}
+      <form className="mt-5 flex w-full flex-col gap-4" onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        run(async () => {
+          if (tab === "register") {
+            const r = await api.portalRegister({ name: name.trim(), phone, password, officeCode: code.trim() });
+            setPortalToken(r.token);
+            setDone(r.message);
+            await loadMe(r.token);
+          } else {
+            const r = await api.portalLogin({ phone, password });
+            setPortalToken(r.token);
+            await loadMe(r.token);
+          }
+        });
+      }}>
+        {tab === "register" && (
+          <>
+            <Field label="الاسم الكامل كيف ما هو في لاكارط ناسيونال *">
+              <input aria-label="الاسم الكامل كيف ما هو في لاكارط ناسيونال" autoComplete="name" className={authInputCls}
+                value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: محمد العلوي" />
+            </Field>
+            <Field label="كود المكتب (من QR ديال المحامي) *">
+              <input aria-label="كود المكتب" dir="ltr" className={`${authInputCls} text-left`}
+                value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="MOUKIL-XXXXXX-XXXXXX" />
+            </Field>
+          </>
+        )}
+        <Field label="رقم التيليفون *">
+          <input aria-label="رقم التيليفون" autoComplete="tel" dir="ltr" inputMode="tel" className={`${authInputCls} text-left`}
+            value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0612345678" />
+        </Field>
+        <Field label="كلمة السر *">
+          <input type="password" aria-label="كلمة سر الموكّل" autoComplete={tab === "register" ? "new-password" : "current-password"}
+            dir="ltr" className={`${authInputCls} text-left`} value={password}
+            onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+        </Field>
+        {tab === "register" && (
+          <p className="rounded-2xl bg-[var(--surface-alt)] px-4 py-3 text-base text-[var(--dim)]">
+            كلمة السر: 8 على الأقل، فيهم حرف ورقم. ملي تسجل، المحامي خاصو يوافق
+            بنفسو عاد يبان ليك ملفك — حتى واحد ما يشوف ملفك بلا موافقتو.
+          </p>
+        )}
+        <button type="submit" className={primaryBtn}>
+          {tab === "register" ? "صايب حساب الموكّل" : "دخول"}
+        </button>
+      </form>
+      <a href="/" className="mt-5 flex min-h-12 items-center justify-center text-base font-bold text-[var(--brass)] underline">
+        أنا محامي ولا كاتب، ماشي موكّل
+      </a>
+    </AuthShell>
+  );
+}
+
 /** الأمان: كود ثانٍ TOTP + سجل التدقيق + نسخ/تصدير (الإعدادات) */
 function SecurityCard({ data, token }: { data: Data; token: string }) {
   const invalidate = useInvalidate();
@@ -8269,10 +8923,9 @@ function SecurityCard({ data, token }: { data: Data; token: string }) {
     <section className="mt-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5">
       <h2 className="text-xl font-bold text-[var(--text)]">الأمان والسر المهني</h2>
       <p className="mt-2 text-base leading-relaxed text-[var(--dim)]">
-        بصراحة: الاتصال مشفر (HTTPS)، قاعدة البيانات مشفرة عند المزود، وكلمات السر
-        مهشية بـscrypt وما كتتخزنش كيف ما هي. ما كاينش تشفير من الطرف للطرف (E2E)
-        حيث الفريق والبحث خاصهم السيرفر — السر المهني محمي بالحسابات والصلاحيات
-        والكود الثاني وسجل التدقيق.
+        ملفاتك محمية: اتصال مشفر، قاعدة بيانات مشفرة، كلمات سر مهشية ما كتتخزنش
+        كيف ما هي، وكل مستخدم كيشوف غير اللي مسموح ليه. كل حركة مسجلة في سجل
+        التدقيق، والكود الثاني كيزيد طبقة حماية على الدخول.
       </p>
       <FormError msg={err} />
       {done && <p role="status" className="mt-2 rounded-xl bg-[var(--ok-bg)] px-4 py-3 font-semibold text-[var(--ok)]">{done}</p>}
@@ -8629,6 +9282,8 @@ function SettingsPage({
 
         <RemindersCard data={data} />
         {data.office?.isOwner && data.account?.profession === "lawyer" && <FeesCard data={data} token={token} />}
+        {data.office?.isOwner && data.account?.profession === "lawyer" && <OfficeIdentityCard data={data} token={token} />}
+        {data.office?.isOwner && data.account?.profession === "lawyer" && <ClientPortalCard data={data} token={token} />}
         <SecurityCard data={data} token={token} />
 
         <div className="mt-5 flex flex-col gap-3">
@@ -8690,6 +9345,7 @@ interface PublicCase {
   caseType: string;
   status: CaseRow["status"];
   officeName: string;
+  officeLogo?: string;
   latestUpdate: { action: string; nextSessionDate: string; note: string; createdAt: number } | null;
   updates: { action: string; nextSessionDate: string; note: string; createdAt: number }[];
   nextSessionDate: string;
@@ -8700,6 +9356,12 @@ function PublicCaseView({ token }: { token: string }) {
   const [data, setData] = useState<PublicCase | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
+    if (demoActive()) {
+      const local = demoPublicCase(token);
+      if (local) setData(local as PublicCase);
+      else setErr("هاد رابط المثال ما بقاش خدام، صايب رابط جديد من داخل الديمو");
+      return;
+    }
     fetch(`/api/public/case?token=${encodeURIComponent(token)}`)
       .then(async (r) => {
         const j = await r.json().catch(() => null);
@@ -8712,7 +9374,14 @@ function PublicCaseView({ token }: { token: string }) {
     new Intl.DateTimeFormat("ar-MA-u-nu-latn", { day: "numeric", month: "long", year: "numeric" }).format(new Date(ms));
   return (
     <div className="mx-auto min-h-screen w-full max-w-xl px-4 py-8" dir="rtl">
-      <p className="text-center text-lg font-bold text-[var(--brass)]">دليل المحامي والكتّاب</p>
+      {demoActive() && (
+        <p className="mb-4 rounded-2xl border-2 border-[var(--brass)] bg-[var(--brass-bg)] px-4 py-3 text-center text-base font-bold text-[var(--text)]">
+          وضع الديمو — هادا ملف مثال وهمي، هكا كيشوف الموكّل جديد ملفو
+        </p>
+      )}
+      {data?.officeLogo
+        ? <img src={data.officeLogo} alt="" className="mx-auto max-h-24 max-w-56 object-contain" />
+        : <p className="text-center text-lg font-bold text-[var(--brass)]">دليل المحامي والكتّاب</p>}
       {err && (
         <div className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
           <h1 className="text-2xl font-bold text-[var(--text)]">{err}</h1>
@@ -8805,7 +9474,7 @@ function PendingRequestsBanner({
   const pending = data.accounts.filter((a) => a.status === "pending");
   const pendingIds = pending.map((a) => a.id).join(",");
   useEffect(() => {
-    if (!pendingIds) return;
+    if (!pendingIds || demoActive()) return;
     try {
       const seen = localStorage.getItem("ktb-pending-notified") ?? "";
       const fresh = pending.filter((a) => !seen.split(",").includes(String(a.id)));
@@ -8910,6 +9579,7 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 export function App() {
   const publicToken = /^\/c\/([A-Za-z0-9_-]{32,})$/.exec(window.location.pathname)?.[1];
   if (publicToken) return <PublicCaseView token={publicToken} />;
+  if (window.location.pathname === "/client") return <ClientPortalView />;
   const today = toKey(new Date());
   const [mode, setMode] = useState<Mode>(() => {
     try {
@@ -8919,6 +9589,7 @@ export function App() {
       return "arrange";
     }
   });
+  const [demo, setDemo] = useState<boolean>(() => demoActive());
   const [showAdmin, setShowAdmin] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
@@ -8939,18 +9610,20 @@ export function App() {
   const [confirmReason, setConfirmReason] = useState("");
   const [confirmErr, setConfirmErr] = useState("");
   // التوكن غير في الذاكرة؛ الجلسة الدائمة في كوكي HttpOnly عند السيرفر.
-  const [token, setToken] = useState<string>("");
+  const [token, setToken] = useState<string>(() => (demoActive() ? DEMO_TOKEN : ""));
   const saveToken = (t: string) => {
     setToken(t);
     try { localStorage.removeItem("clerk-account-token"); } catch { /* */ }
   };
 
   const query = useQuery({
-    queryKey: ["all", token],
+    queryKey: ["all", token, demo],
     queryFn: () => api.getAll({ token }),
     // Keep the current screen while a new unlock token loads, so forms
     // (e.g. the password-change confirmation) are not unmounted mid-flow.
-    placeholderData: (prev) => prev,
+    // الديمو والحقيقي ما يتخلطوش: ملي كتدخل ولا تخرج من الديمو ما كنبينوش
+    // بيانات الجهة الأخرى حتى ولو غير لحظة.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === demo ? prev : undefined),
     // تحديث دوري: طلب حساب جديد يبان للمدير في البانر بلا ما يعاود يفتح
     refetchInterval: 60_000,
   });
@@ -8988,8 +9661,9 @@ export function App() {
   });
 
   const logout = useMutation({
-    mutationFn: () => api.logout({ token }),
+    mutationFn: () => (demoActive() ? Promise.resolve({ ok: true as const }) : api.logout({ token })),
     onSuccess: () => {
+      if (demoActive()) { exitDemoMode(); return; }
       syncReminders(null);
       setShowAdmin(false);
       setShowSettings(false);
@@ -8997,11 +9671,49 @@ export function App() {
       setOpenClientId(null);
       saveToken("");
     },
-    onError: () => { syncReminders(null); saveToken(""); },
+    onError: () => { if (demoActive()) { exitDemoMode(); return; } syncReminders(null); saveToken(""); },
   });
+
+  const enterDemoMode = () => {
+    enterDemo();
+    setDemo(true);
+    setShowAdmin(false);
+    setShowSettings(false);
+    setOpenCaseId(null);
+    setOpenClientId(null);
+    setSheet(null);
+    setTab("today");
+    setMode("arrange");
+    saveToken(DEMO_TOKEN);
+    invalidate();
+  };
+  const exitDemoMode = () => {
+    exitDemo();
+    setDemo(false);
+    setShowAdmin(false);
+    setShowSettings(false);
+    setShowTeam(false);
+    setOpenCaseId(null);
+    setOpenClientId(null);
+    setSheet(null);
+    setViewer(null);
+    setTab("today");
+    saveToken("");
+    invalidate();
+  };
+  const resetDemoMode = () => {
+    resetDemo();
+    setOpenCaseId(null);
+    setOpenClientId(null);
+    setSheet(null);
+    setViewer(null);
+    setTab("today");
+    invalidate();
+  };
 
   const switchMode = (m: Mode) => {
     setMode(m);
+    if (demoActive()) return; // وضع الديمو ما يبدلش وضعك الحقيقي
     try {
       localStorage.setItem("clerk-mode-v2", m);
     } catch {
@@ -9061,12 +9773,13 @@ export function App() {
   const openClient =
     data && openClientId ? data.clients.find((c) => c.id === openClientId) : undefined;
 
+  currentOfficeIdentity = data?.officeIdentity ?? { name: "", logo: "" };
   if (data?.locked) {
     if (showAdmin && data.isAdmin) {
       return <AdminPanel data={data} token={token} onClose={() => setShowAdmin(false)} />;
     }
     if (data.needsSetup) {
-      return <SetupScreen data={data} onToken={saveToken} />;
+      return <SetupScreen data={data} onToken={saveToken} onDemo={enterDemoMode} />;
     }
     if (data.subscriptionExpired) {
       return (
@@ -9075,12 +9788,13 @@ export function App() {
             <h1 className="text-2xl font-extrabold text-[var(--text)]">سالات مدة الاشتراك</h1>
             <p className="mt-3 text-lg font-semibold leading-relaxed text-[var(--dim)]">{data.subscriptionMessage}</p>
             <button type="button" className={`${primaryBtn} mt-5 w-full`} onClick={() => logout.mutate()}>خروج</button>
+            <DemoEntryButton onDemo={enterDemoMode} />
           </div>
         </div>
       );
     }
     return (
-      <LoginScreen data={data} onToken={saveToken} onAdmin={() => setShowAdmin(true)} />
+      <LoginScreen data={data} onToken={saveToken} onAdmin={() => setShowAdmin(true)} onDemo={enterDemoMode} />
     );
   }
   if (showAdmin && data?.isAdmin) {
@@ -9096,16 +9810,18 @@ export function App() {
       <SafeAreaTopScrim backgroundColor="#061e44" />
 
       <header className="baron-header sticky top-0 z-30 px-4 pb-2 pt-safe">
-        <div className="relative mx-auto flex w-full max-w-2xl items-center gap-3">
-          <img src="/logo-baron-law.png" alt="" aria-hidden="true" draggable={false}
+        <div className="baron-header-inner relative mx-auto flex w-full max-w-2xl items-center gap-3">
+          <img src={data?.officeIdentity?.logo || "/logo-baron-law.png"} alt="" aria-hidden="true" draggable={false}
             className="baron-header-logo" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[1.12rem] font-extrabold leading-tight text-[var(--brass)]">
-              {data?.office && !data.office.isOwner
-                ? `مكتب ${data.office.ownerName}`
-                : data?.account
-                  ? `مكتب ${data.account.name}`
-                  : "دليل المحامي والكتّاب"}
+              {data?.officeIdentity?.name
+                ? data.officeIdentity.name
+                : data?.office && !data.office.isOwner
+                  ? `مكتب ${data.office.ownerName}`
+                  : data?.account
+                    ? `مكتب ${data.account.name}`
+                    : "دليل المحامي والكتّاب"}
             </p>
             <p className="whitespace-nowrap text-[0.82rem] font-semibold text-[var(--dim)]">محاماة · استشارات · مرافعة</p>
             <span className="baron-header-rule" aria-hidden="true" />
@@ -9138,7 +9854,26 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-3.5 pb-36 pt-1.5">
+      <main className="baron-main mx-auto max-w-2xl px-3.5 pb-36 pt-1.5">
+        {demo && (
+          <section aria-label="وضع الديمو" className="mt-3 rounded-3xl border-2 border-[var(--brass)] bg-[var(--brass-bg)] p-4">
+            <p className="text-lg font-extrabold text-[var(--text)]">وضع الديمو — معلومات مثال وهمية</p>
+            <p className="mt-1 text-base font-semibold leading-relaxed text-[var(--text)]">
+              كل زر خدام: زيد وعدل وحيد وجرب الأتعاب والفريق والحسابات، وحتى مساعد AI
+              التجريبي لتحت على اليسار. الحفظ كيبقى غير في
+              هاد الجهاز، وما كيمس حتى بيانات ولا حسابات حقيقية. رمز الأتعاب في الديمو:{" "}
+              <span dir="ltr" className="font-extrabold">{DEMO_FEES_PIN}</span>
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className={`${primaryBtn} flex-1`} onClick={exitDemoMode}>
+                <Icon d={I.back} size={20} /> خرج من الديمو
+              </button>
+              <button type="button" className={`${ghostBtn} flex-1`} onClick={resetDemoMode}>
+                <Icon d={I.check} size={20} /> رجع معلومات المثال كيف كانت
+              </button>
+            </div>
+          </section>
+        )}
         {data && !data.locked && (
           <PendingRequestsBanner data={data} token={token} onOpenAdmin={() => setShowAdmin(true)} />
         )}
@@ -9164,11 +9899,17 @@ export function App() {
         {vp && data && (
           <>
             {openCase ? (
-              <CaseDetail vp={vp} caseRow={openCase} onBack={() => setOpenCaseId(null)} />
+              <div className="baron-twopane">
+                <div className="baron-pane-list"><CasesView vp={vp} /></div>
+                <div className="baron-pane-detail"><CaseDetail vp={vp} caseRow={openCase} onBack={() => setOpenCaseId(null)} /></div>
+              </div>
             ) : openClient ? (
-              <ClientDetail vp={vp} client={openClient} onBack={() => setOpenClientId(null)} />
+              <div className="baron-twopane">
+                <div className="baron-pane-list"><ClientsView vp={vp} /></div>
+                <div className="baron-pane-detail"><ClientDetail vp={vp} client={openClient} onBack={() => setOpenClientId(null)} /></div>
+              </div>
             ) : tab === "today" ? (
-              <TodayView vp={vp} />
+              <><div className="baron-mobile-only"><TodayView vp={vp} /></div><DesktopDashboard vp={vp} /></>
             ) : tab === "planning" ? (
               <PlanningView vp={vp} />
             ) : tab === "deadlines" ? (
@@ -9194,15 +9935,19 @@ export function App() {
 
       {data?.account && (
         <nav aria-label="التنقل" className="baron-bottom-nav">
+          <div className="baron-nav-brand" aria-hidden="true">
+            <img src={data?.officeIdentity?.logo || "/logo-baron-law.png"} alt="" />
+            <span><strong>BARON</strong><small>AVOCAT · CABINET</small><small>مكتب المحاماة</small></span>
+          </div>
           <button type="button" aria-current={tab === "today" && !openCase && !openClient ? "page" : undefined}
             onClick={() => { setOpenCaseId(null); setOpenClientId(null); setTab("today"); }}
             className={`baron-nav-item ${tab === "today" && !openCase && !openClient ? "baron-nav-active" : ""}`}>
-            <Icon d={I.home} size={25} /><span>الرئيسية</span>
+            <Icon d={I.home} size={25} /><span>الرئيسية<small className="baron-nav-fr">Tableau de bord</small></span>
           </button>
           <button type="button" aria-current={tab === "cases" ? "page" : undefined}
             onClick={() => { setOpenCaseId(null); setOpenClientId(null); setTab("cases"); }}
             className={`baron-nav-item ${tab === "cases" || openCase ? "baron-nav-active" : ""}`}>
-            <Icon d={I.folder} size={25} /><span>الملفات</span>
+            <Icon d={I.folder} size={25} /><span>الملفات<small className="baron-nav-fr">Dossiers</small></span>
           </button>
           <button type="button" aria-label="زيد جديد" onClick={() => setSheet({ kind: "addMenu" })}
             className="baron-nav-centre">
@@ -9214,16 +9959,31 @@ export function App() {
             <span className="relative"><Icon d={I.calendar} size={25} />
               {(() => { const n = data ? activeSessions(data).filter((x) => x.date === today && !x.done).length : 0;
                 return n > 0 ? <span className="baron-badge baron-badge-nav">{n}</span> : null; })()}
-            </span><span>الجلسات</span>
+            </span><span>الجلسات<small className="baron-nav-fr">Audiences</small></span>
           </button>
+          {([
+            ["clients", I.users, "الموكّلين"], ["deadlines", I.bell, "الآجال"],
+            ["docs", I.file, "الوثائق"], ["archive", I.archive, "الأرشيف"],
+            ["tasks", I.checkSquare, "المهام"],
+          ] as const).map(([t, icon, label]) => (
+            <button key={t} type="button" aria-current={tab === t ? "page" : undefined}
+              onClick={() => { setOpenCaseId(null); setOpenClientId(null); setTab(t); }}
+              className={`baron-nav-item baron-nav-desktop-only ${tab === t ? "baron-nav-active" : ""}`}>
+              <Icon d={icon} size={25} /><span>{label}</span>
+            </button>
+          ))}
+          <p className="baron-nav-hint" aria-hidden="true">Ctrl + K للبحث</p>
           <button type="button" aria-label="حسابي والمزيد" onClick={() => setShowSettings(true)}
             className="baron-nav-item">
-            <Icon d={I.user} size={25} /><span>حسابي</span>
+            <Icon d={I.user} size={25} /><span>حسابي<small className="baron-nav-fr">Paramètres</small></span>
           </button>
         </nav>
       )}
 
-{/* زر + العائم تحيد: كل صفحة عندها زر إضافة ديالها، باش ما يغطيش الكتابة وما يكونش تكرار. */}
+{/* مساعد AI: تجربة ديمو فقط، كيجاوب محليا من معلومات المثال الوهمية. */}
+      {demo && data && !data.locked && vp && (
+        <DemoAiAssistant data={data} today={today} openCase={vp.openCase} />
+      )}
 
 
       {showSettings && data?.account && (

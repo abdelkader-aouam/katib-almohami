@@ -33,9 +33,9 @@ ok(apiSrc.includes("VAPID_PUBLIC_KEY") && apiSrc.includes("VAPID_PRIVATE_KEY") &
 ok(!/VAPID_PRIVATE_KEY\s*=\s*['"][A-Za-z0-9_-]{20,}/.test(apiSrc), "no private VAPID key in code");
 const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
 ok(vercel.crons.some((c) => c.path === "/api/cron/deadline-alerts"), "deadline alerts cron configured");
-ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.9", "version 2.8.9");
+ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.9.0", "version 2.9.0");
 const vj = JSON.parse(readFileSync("public/version.json", "utf8"));
-ok(vj.versionName === "2.8.9" && vj.versionCode === 22, "version.json 2.8.9 code stays 22");
+ok(vj.versionName === "2.9.0" && vj.versionCode === 22, "version.json 2.9.0 code stays 22");
 
 /* مفاتيح VAPID للتجربة فقط (كتولد هنا، ما كتتسجل حتى بلاصة) */
 function genVapid() {
