@@ -10,7 +10,7 @@ const app = readFileSync("client/src/App.tsx", "utf8");
 ok(app.includes("مكتب مثال — للتجربة"), "demo preview labelled مثال");
 ok(app.includes("officeIdentity?.logo"), "header uses office logo with BARON fallback");
 ok(app.includes("dalil-office-identity"), "print header identity");
-ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.8", "version 2.8.8");
+ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.9", "version 2.8.9");
 const port = await new Promise(r => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const dataFile = join(mkdtempSync(join(tmpdir(), "avocat-identity-")), "local.json");
 const env = { ...process.env, PORT: String(port), LOCAL_DATA_FILE: dataFile }; delete env.DATABASE_URL;

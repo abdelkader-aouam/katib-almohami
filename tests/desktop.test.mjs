@@ -9,5 +9,5 @@ ok(css.includes(".baron-twopane{display:grid"),"two-pane grid");
 ok(css.includes("@media print"),"print rules");
 ok(app.includes("baron-nav-desktop-only"),"desktop-only nav items");
 ok(app.includes('e.key.toLowerCase() === "k"'),"Ctrl+K search");
-ok(JSON.parse(readFileSync("package.json","utf8")).version==="2.8.8","version 2.8.8");
+ok(JSON.parse(readFileSync("package.json","utf8")).version==="2.8.9","version 2.8.9");
 console.log(`desktop ${pass}/${pass+fail}`); process.exit(fail?1:0);

@@ -43,9 +43,9 @@ ok(apiSrc.includes("ORDER BY backup_date DESC LIMIT 30"), "backup retention 30")
 const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
 ok(vercel.crons?.[0]?.path === "/api/cron/daily-backup" &&
    vercel.crons?.[0]?.schedule === "0 2 * * *", "vercel daily cron");
-ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.8", "version 2.8.8");
+ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.9", "version 2.8.9");
 const vj = JSON.parse(readFileSync("public/version.json", "utf8"));
-ok(vj.versionName === "2.8.8" && vj.versionCode === 22, "version.json 2.8.8 code stays 22");
+ok(vj.versionName === "2.8.9" && vj.versionCode === 22, "version.json 2.8.9 code stays 22");
 ok(apiSrc.includes("Date.now() + 15 * 60 * 1000"), "activation entry code 15 minutes");
 
 /* ---------- سيرفر محلي بحسابات وهمية ---------- */

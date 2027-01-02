@@ -1,6 +1,6 @@
 {
   "versionCode": 22,
-  "versionName": "2.8.8",
+  "versionName": "2.8.9",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "Baron Avocat 2.8.8: شاشة الدخول في PC ولات بعرض كامل بحال الداشبورد، ماشي عمود تيليفون؛ التيليفون ما تبدلش."
+  "notes": "Baron Avocat 2.8.9: إصلاح واجهة PC — الشريط الجانبي على اليمين والمحتوى ما بقاش يدخل تحتو ولا يتقص، مع تجديد الكاش؛ التيليفون ما تبدلش."
 }

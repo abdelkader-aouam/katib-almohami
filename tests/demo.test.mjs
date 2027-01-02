@@ -21,10 +21,10 @@ ok(app.includes('if (demoActive()) return "https://wa.me/";'), "demo whatsapp ha
 ok(app.includes('"tel:0000000000"'), "demo tel never dials a fake number");
 ok(app.includes("if (demoActive()) return; // جلسات المثال ما تتجدولش"), "demo sessions not scheduled on phone");
 ok(!app.includes("غير للعرض") && !demoTs.includes("غير للعرض"), "no display-only dead-end message");
-ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.8", "version 2.8.8");
+ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.9", "version 2.8.9");
 const vj = JSON.parse(readFileSync("public/version.json", "utf8"));
-ok(vj.versionName === "2.8.8" && vj.versionCode === 22, "version.json 2.8.8, APK code stays 22");
-ok(readFileSync("public/sw.js", "utf8").includes("dalil-v39"), "sw cache bumped");
+ok(vj.versionName === "2.8.9" && vj.versionCode === 22, "version.json 2.8.9, APK code stays 22");
+ok(readFileSync("public/sw.js", "utf8").includes("dalil-v40"), "sw cache bumped");
 
 // كل action معرّفة في api.ts وكل api.* مستعملة في الواجهة عندها معالج ديمو
 const out = join(mkdtempSync(join(tmpdir(), "avocat-demo-")), "demo.mjs");

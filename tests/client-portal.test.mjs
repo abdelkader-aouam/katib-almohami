@@ -11,7 +11,7 @@ const app = readFileSync("client/src/App.tsx", "utf8");
 ok(app.includes("موكّل مثال — للتجربة"), "demo preview labelled مثال");
 ok(app.includes("بوابة الموكّل") && app.includes("/client?office="), "QR portal UI");
 ok(app.includes("كيف ما هي في لاكارط ناسيونال"), "name as national ID wording");
-ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.8", "version 2.8.8");
+ok(JSON.parse(readFileSync("package.json", "utf8")).version === "2.8.9", "version 2.8.9");
 const port = await new Promise(r => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const dataFile = join(mkdtempSync(join(tmpdir(), "avocat-portal-")), "local.json");
 const env = { ...process.env, PORT: String(port), LOCAL_DATA_FILE: dataFile }; delete env.DATABASE_URL;

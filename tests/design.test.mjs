@@ -16,9 +16,9 @@ ok(theme.includes(".baron-headline") && theme.includes(".baron-stat") && theme.i
 for (const f of ["public/icon-192.png","public/icon-512.png","public/icon-maskable-512.png","public/logo-baron-law.png"])
   ok(existsSync(f), f + " exists (unchanged)");
 ok(api.includes("15 * 60 * 1000") && app.includes("15 دقيقة"), "activation code 15 minutes");
-ok(JSON.parse(readFileSync("package.json","utf8")).version === "2.8.8", "version 2.8.8");
-ok(JSON.parse(readFileSync("public/version.json","utf8")).versionName === "2.8.8", "version.json 2.8.8");
-ok(readFileSync("public/sw.js","utf8").includes("dalil-v39"), "sw cache bumped");
+ok(JSON.parse(readFileSync("package.json","utf8")).version === "2.8.9", "version 2.8.9");
+ok(JSON.parse(readFileSync("public/version.json","utf8")).versionName === "2.8.9", "version.json 2.8.9");
+ok(readFileSync("public/sw.js","utf8").includes("dalil-v40"), "sw cache bumped");
 ok(readFileSync("public/app.js","utf8").includes("شنو عندك"), "built app.js has headline");
 ok(readFileSync("public/style.css","utf8").includes("baron-gold-cta"), "built style.css has CTA");
 ok(app.includes("baron-bottom-nav") && app.includes("baron-nav-centre") && app.includes("حسابي والمزيد"), "bottom nav 5 + secondary in حسابي");

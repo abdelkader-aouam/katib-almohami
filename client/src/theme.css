@@ -427,3 +427,10 @@ body{background-image:radial-gradient(ellipse 90% 42% at 85% -5%,rgba(217,169,44
   div:has(>.dalil-auth-top) .dalil-card{width:100%;max-width:36rem;margin-inline:auto}
   div:has(>.dalil-auth-top) .grid-cols-2{grid-template-columns:1fr 1fr}
 }
+
+/* ===== 2.8.9 إصلاح PC: الشريط على اليمين والمحتوى بعيد عليه، بلا تداخل ولا قص (≥1024px) ===== */
+@media (min-width:1024px){
+  .baron-bottom-nav{right:0;left:auto}
+  .baron-header,.baron-main{margin-right:16.5rem;margin-left:0}
+  html,body{overflow-x:clip}
+}
