@@ -1,6 +1,6 @@
 {
   "versionCode": 22,
-  "versionName": "2.8.7",
+  "versionName": "2.8.8",
   "apkUrl": "https://dalil-almohami.vercel.app/dalil-almohami.apk",
-  "notes": "Baron Avocat 2.8.7: إصلاح توافق TypeScript في استخراج محاكم بلا تغيير سلوك"
+  "notes": "Baron Avocat 2.8.8: شاشة الدخول في PC ولات بعرض كامل بحال الداشبورد، ماشي عمود تيليفون؛ التيليفون ما تبدلش."
 }

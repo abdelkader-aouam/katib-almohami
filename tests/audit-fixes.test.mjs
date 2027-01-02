@@ -1,4 +1,4 @@
-// Audit blockers 2.8.1 — fake local accounts only.
+// Audit blockers 2.8.6 — fake local accounts only.
 import { spawn } from "node:child_process";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ ok(!app.includes('localStorage.setItem("clerk-account-token"'),"token not persis
 ok(app.includes('useState("صورة وثيقة")'),"upload default category");
 ok(JSON.parse(readFileSync("vercel.json","utf8")).headers?.[0]?.headers?.some(h=>h.key==="Content-Security-Policy"),"CSP header");
 ok(readFileSync(".gitignore","utf8").includes("*.keystore"),"gitignore keystore");
-ok(JSON.parse(readFileSync("package.json","utf8")).version==="2.8.1","version 2.8.1");
+ok(JSON.parse(readFileSync("package.json","utf8")).version==="2.8.8","version 2.8.8");
 const port=await new Promise(r=>{const s=net.createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>r(p));});});
 const dataFile=join(mkdtempSync(join(tmpdir(),"avocat-audit-")),"local.json");
 const env={...process.env,PORT:String(port),LOCAL_DATA_FILE:dataFile}; delete env.DATABASE_URL; delete env.CRON_SECRET;
