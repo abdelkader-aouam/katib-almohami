@@ -258,7 +258,7 @@ export function DemoAiAssistant({
   return (
     <section
       aria-label="مساعد AI — تجربة ديمو"
-      className="fixed inset-x-3 bottom-24 z-50 mx-auto flex max-h-[72dvh] w-auto max-w-xl flex-col overflow-hidden rounded-3xl border-2 border-[var(--brass)] bg-[var(--surface)] shadow-2xl lg:bottom-6 lg:left-6 lg:right-auto lg:w-[26rem]"
+      className="fixed bottom-24 left-3 z-50 flex max-h-[72dvh] w-[calc(100vw-1.5rem)] max-w-xl flex-col overflow-hidden rounded-3xl border-2 border-[var(--brass)] bg-[var(--surface)] shadow-2xl lg:bottom-6 lg:left-6 lg:w-[26rem]"
     >
       <header className="flex items-center gap-3 border-b border-[var(--border)] bg-[var(--surface-alt)] px-4 py-3">
         <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-xl text-[var(--on-accent)]">✦</span>
